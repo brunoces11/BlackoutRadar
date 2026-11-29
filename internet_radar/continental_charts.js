@@ -5,7 +5,7 @@
 })(globalThis, function () {
   'use strict';
   const NS = 'http://www.w3.org/2000/svg';
-  const W = 520, H = 192, L = 42, R = 12, T = 12, B = 26;
+  const W = 520, H = 220.8, L = 42, R = 12, T = 12, B = 26;
   const x = (i, count, view = {start: 0, end: count - 1}) =>
     L + (i - view.start) * (W - L - R) / Math.max(1, view.end - view.start);
   // Uniform linear projection from 0 to 100; 50 remains the historical reference.

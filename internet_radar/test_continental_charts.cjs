@@ -5,8 +5,8 @@ const {curve, seriesPath, y, periodLabel, zoomWindow, panWindow, init} = require
 test('linear scale gives all intervals equal proportional height and preserves the endpoints', () => {
   assert.ok(Math.abs((y(40) - y(60)) / (y(0) - y(100)) - .2) < 1e-10);
   assert.equal(y(100), 12);
-  assert.equal(y(0), 166);
-  assert.equal(y(50), 89);
+  assert.equal(y(0), 194.8);
+  assert.equal(y(50), 103.4);
   for (let value = 0; value <= 100; value++) {
     assert.ok(Math.abs(y(value) + y(100 - value) - 2 * y(50)) < 1e-10);
     if (value) assert.ok(y(value) < y(value - 1));
@@ -108,7 +108,7 @@ test('plot panning and axis zoom synchronize both charts without hover panels', 
     removeAttribute(key) { delete this.attrs[key]; }
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes; }
-    getBoundingClientRect() { return {left: 0, top: 0, width: 520, height: 192}; }
+    getBoundingClientRect() { return {left: 0, top: 0, width: 520, height: 220.8}; }
     focus() {}
     setPointerCapture(id) { this.capture = id; }
     hasPointerCapture(id) { return this.capture === id; }
@@ -146,7 +146,7 @@ test('plot panning and axis zoom synchronize both charts without hover panels', 
   const transform = root => lines(root).attrs.transform;
   const matrix = root => transform(root).slice(7, -1).split(' ').map(Number);
   const tickLabels = root => root.children.find(child => child.attrs['pointer-events'] === 'none').children.map(tick => tick.textContent);
-  const pointer = (clientX, clientY = 180) => ({clientX, clientY, button: 0, pointerId: 7, preventDefault() {}});
+  const pointer = (clientX, clientY = 208) => ({clientX, clientY, button: 0, pointerId: 7, preventDefault() {}});
   init(); await loaded();
   const full = transform(roots[0]), originalPath = lines(roots[0]).children[0].attrs.d;
   assert.deepEqual(requests, ['/api/continents?hours=2160']);
@@ -157,7 +157,7 @@ test('plot panning and axis zoom synchronize both charts without hover panels', 
     const grid = root.children.filter(child => child.tag === 'line');
     assert.equal(grid.length, 11); // Zero baseline plus ten reference lines, from 10 through 100.
     grid.forEach((line, i) => {
-      const expectedY = 166 - i * 15.4;
+      const expectedY = 194.8 - i * 18.28;
       assert.ok(Math.abs(Number(line.attrs.y1) - expectedY) < 1e-10);
       assert.equal(line.attrs.y1, line.attrs.y2);
       assert.ok(Math.abs(Number(labels[i].attrs.y) - expectedY - 4) < 1e-10);
