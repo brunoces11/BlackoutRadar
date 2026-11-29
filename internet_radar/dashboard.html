@@ -12,6 +12,9 @@
     .shell { max-width: 1120px; margin: auto; padding: 28px 24px 56px; }
     header, .section-head, .legend, .meta { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
     header { margin-bottom: 28px; }
+    .header-brand { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; min-width: 0; }
+    .header-updated { color: #a2acb8; font-size: .75rem; font-weight: 400; line-height: 1.4; font-variant-numeric: tabular-nums; }
+    @media (max-width: 740px) { header { flex-wrap: wrap; gap: 8px 12px; } }
     .brand { font-size: 1.2rem; font-weight: 750; letter-spacing: .02em; }
     .brand span { color: #41d8cc; }
     .badge { border: 1px solid #244050; background: #102334; border-radius: 999px;
@@ -195,7 +198,7 @@
 </head>
 <body>
 <div class="shell">
-  <header><div class="brand">◉ <span>INTERNET</span> RADAR</div><span class="badge" id="health">Carregando…</span></header>
+  <header><div class="header-brand"><div class="brand">◉ <span>INTERNET</span> RADAR</div><time class="header-updated" id="header-updated" title="Data e hora do último ciclo de coleta registrado no sistema">Última atualização: aguardando coleta</time></div><span class="badge" id="health">Carregando…</span></header>
   <div id="error"></div>
   <section class="os-section" aria-label="Monitoramento por sistema operacional">
     <div class="section-head"><h2>Requisições HTTP/HTTPS por sistema operacional<button type="button" class="card-help-button" data-card-help="os" aria-label="Ajuda sobre requisições por sistema operacional" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><span class="muted" id="os-health">Aguardando coleta</span></div>
@@ -553,6 +556,14 @@
   }
   function renderHealth(status) {
     const run=status.last_run;
+    const updated=$('header-updated'), timestamp=run?.calculated_at;
+    const collected=timestamp?new Date(timestamp):null;
+    const valid=collected && Number.isFinite(collected.getTime());
+    updated.dateTime=valid?collected.toISOString():'';
+    updated.textContent=valid?'Última atualização: '+collected.toLocaleString('pt-BR', {
+      timeZone:status.timezone || timezone, year:'numeric', month:'2-digit', day:'2-digit',
+      hour:'2-digit', minute:'2-digit', second:'2-digit', timeZoneName:'shortOffset'
+    }):'Última atualização: aguardando coleta';
     const age=run?(Date.now()-new Date(run.calculated_at).getTime())/1000:Infinity;
     const current=!!run && age<=status.interval_seconds*1.5 && run.state!=='INDISPONIVEL';
     const partial=current && (run.coverage?.errors?.length || ['PARCIAL','PRELIMINAR'].includes(run.state) || status.os?.error);
