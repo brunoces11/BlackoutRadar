@@ -48,4 +48,50 @@ test('incidence chart zooms on its axis and pans through available history', () 
   chart.onkeydown({key:'Home', preventDefault() {}});
   assert.deepEqual(view(), {start:60,end:89});
   assert.equal(chart.children.filter(node=>node.tag==='line').length, 10);
+
+  // The Y axis adjusts the number of incidence rows without changing the time window.
+  const beforeY = view();
+  chart.onpointerdown(pointer(24,100));
+  assert.equal(chart.attrs['data-dragging'], 'zoom-y');
+  chart.onpointermove(pointer(24,1000));
+  assert.equal(vm.runInContext('timelineY', context), 50);
+  assert.equal(chart.children.filter(node=>node.tag==='line').length, 51);
+  assert.deepEqual(view(), beforeY);
+  chart.onpointermove(pointer(24,-1000));
+  assert.equal(vm.runInContext('timelineY', context), 9);
+  assert.equal(chart.children.filter(node=>node.tag==='line').length, 10);
+  chart.onpointerup(pointer(24,-1000));
+  assert.equal(chart.capture, null);
+  chart.onkeydown({key:'ArrowDown', preventDefault() {}});
+  assert.equal(chart.children.filter(node=>node.tag==='line').length, 11);
+  chart.onkeydown({key:'ArrowUp', preventDefault() {}});
+  assert.equal(chart.children.filter(node=>node.tag==='line').length, 10);
+
+  // A published peak above 50 expands the scale even if the user selected nine.
+  context.data.anomalies[80] = 73;
+  vm.runInContext('drawChart(data)', context);
+  assert.equal(vm.runInContext('timelineCeiling', context), 73);
+  const grid = chart.children.filter(node=>node.tag==='line');
+  assert.equal(grid.length, 74);
+  assert.equal(grid.at(-1).attrs.y1, '18');
+  const labels = chart.children.filter(node=>node.tag==='text');
+  assert.ok(labels.some(node=>node.textContent==='73'));
+  assert.ok(labels.length < 25); // Dense grid does not make the text overlap.
+  const yLabels = labels.filter(node=>node.attrs.x==='37');
+  for (let i=1; i<yLabels.length; i++) {
+    assert.ok(Number(yLabels[i-1].attrs.y)-Number(yLabels[i].attrs.y)>=20);
+  }
+  const points = chart.children.filter(node=>node.tag==='circle');
+  assert.ok(points.every(node=>node.attrs['clip-path']==='url(#incidence-clip)'));
+  assert.ok(points.every(node=>Number(node.attrs.cy)>=18 && Number(node.attrs.cy)<=262));
+  chart.ondblclick();
+  assert.equal(vm.runInContext('timelineY', context), null);
+  assert.equal(vm.runInContext('timelineCeiling', context), 73);
+
+  // Six-month selection exposes the entire available daily history.
+  context.history = {labels:Array.from({length:186},(_,i)=>`dia ${i}`),
+    anomalies:Array(186).fill(0),outages:Array(186).fill(0)};
+  vm.runInContext('days=186; timelineHistory=history; resetTimelineView()', context);
+  assert.deepEqual(view(), {start:0,end:185});
+  assert.equal(chart.children.filter(node=>node.tag==='line').length, 10);
 });

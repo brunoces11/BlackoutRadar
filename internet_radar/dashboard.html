@@ -235,12 +235,12 @@
     <div class="section-head"><div><h1>Incidências ao longo do tempo<button type="button" class="card-help-button" data-card-help="incidents" aria-label="Ajuda sobre incidências ao longo do tempo" aria-controls="card-help-popup" aria-expanded="false">?</button></h1><div class="muted">Eixo X: tempo · Eixo Y: quantidade de eventos iniciados</div></div>
       <div class="switch" aria-label="Período do gráfico">
         <button data-days="1">24h</button><button data-days="7">7 dias</button>
-        <button data-days="30" class="active">30 dias</button><button data-days="90">90 dias</button>
+        <button data-days="30" class="active">30 dias</button><button data-days="90">90 dias</button><button data-days="186">6 meses</button>
       </div></div>
-    <svg id="chart" viewBox="0 0 900 300" role="img" tabindex="0" aria-label="Gráfico temporal de anomalias e interrupções; arraste o gráfico para navegar no tempo e o eixo X para ampliar ou compactar; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
+    <svg id="chart" viewBox="0 0 900 300" role="img" tabindex="0" aria-label="Gráfico temporal de anomalias e interrupções; arraste o gráfico para navegar no tempo, o eixo X para ajustar o tempo e o eixo Y para ajustar de 9 a 50 incidências; expansão automática acima de 50; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
     <div class="legend"><span><i style="background:#41d8cc"></i>Anomalias</span><span><i style="background:#f2af69"></i>Interrupções</span></div>
     <div class="muted" id="average" style="margin-top:10px">Média no período: —</div>
-    <p class="footnote">Contagem de eventos distintos por início; zero significa nenhum evento registrado na janela consultada, não ausência comprovada de problemas na internet.</p>
+    <p class="footnote">Arraste o eixo Y para ajustar de 9 a 50 incidências, com uma linha por incidência; valores acima de 50 ampliam a escala automaticamente. Contagem por início; zero significa nenhum evento registrado na janela consultada, não ausência comprovada de problemas na internet.</p>
   </section>
   <section class="panel history"><div class="section-head"><div><h2>Histórico das verificações<button type="button" class="card-help-button" data-card-help="history" aria-label="Ajuda sobre histórico das verificações" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><div class="muted">Últimos 20 ciclos gravados no SQLite</div></div>
     <span class="muted" id="source-update">Fonte atualizada: —</span></div>
@@ -257,6 +257,7 @@
   let timezone = 'America/Sao_Paulo';
   let lastOutageNotification = 0, lastOSNotification = 0;
   let timelineHistory = null, timelineView = null, timelineDrag = null, timelineRequest = 0;
+  let timelineY = null, timelineCeiling = 9;
   function dateText(value) {
     if (!value) return '—';
     return new Date(value).toLocaleString('pt-BR', {timeZone: timezone, day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
@@ -273,12 +274,15 @@
     const left=48, right=16, top=18, bottom=38, width=900-left-right, height=300-top-bottom;
     const start=Math.floor(timelineView.start), end=Math.ceil(timelineView.end);
     const maxValue=Math.max(1, ...data.anomalies.slice(start,end+1), ...data.outages.slice(start,end+1));
-    const step=Math.max(1, Math.ceil(maxValue/9)), ceiling=step*9;
+    const ceiling=Math.max(9,maxValue>50?Math.ceil(maxValue):timelineY??Math.ceil(maxValue));
+    timelineCeiling=ceiling;
+    const labelEvery=Math.max(1,Math.ceil(ceiling/9));
     const x=i => left + (i-timelineView.start)*width/Math.max(1,timelineView.end-timelineView.start);
     const y=value => top + height*(1-value/ceiling);
-    for (let value=0; value<=ceiling; value+=step) {
-      svg('line',{x1:left,y1:y(value),x2:900-right,y2:y(value),stroke:'#294052','stroke-width':1});
-      svg('text',{x:left-11,y:y(value)+4,'text-anchor':'end',fill:'#90a9b8','font-size':12},String(value));
+    for (let value=0; value<=ceiling; value++) {
+      const labeled=value===0 || value===ceiling || value%labelEvery===0 && ceiling-value>=labelEvery;
+      svg('line',{x1:left,y1:y(value),x2:900-right,y2:y(value),stroke:'#294052','stroke-width':1,'stroke-opacity':labeled?1:.45});
+      if (labeled) svg('text',{x:left-11,y:y(value)+4,'text-anchor':'end',fill:'#90a9b8','font-size':12},String(value));
     }
     const labelStep=Math.max(1,Math.ceil((timelineView.end-timelineView.start)/7));
     for (let i=Math.ceil(timelineView.start); i<=Math.floor(timelineView.end); i+=labelStep) svg('text',
@@ -294,17 +298,22 @@
       data[field].slice(start,end+1).forEach((value,j) => {
         const i=start+j;
         if (i<timelineView.start || i>timelineView.end) return;
-        const point=svg('circle',{cx:x(i),cy:y(value),r:end-start+1>35?2.5:4,fill:color});
+        const point=svg('circle',{cx:x(i),cy:y(value),r:end-start+1>35?2.5:4,fill:color,'clip-path':'url(#incidence-clip)'});
         const title=document.createElementNS(NS,'title');
         title.textContent=`${data.labels[i]} · ${field==='anomalies'?'Anomalias':'Interrupções'}: ${value}`;
         point.append(title);
       });
     }
+    const yHandle=svg('rect',{x:0,y:top,width:left,height,fill:'transparent',cursor:'ns-resize','aria-hidden':'true'});
+    const yHint=document.createElementNS(NS,'title');
+    yHint.textContent='Arraste para cima para ampliar; para baixo para compactar (9–50 incidências). Setas ↑/↓ ajustam a escala; duplo clique restaura.';
+    yHandle.append(yHint);
   }
   function resetTimelineView() {
     if (!timelineHistory) return;
     const end=timelineHistory.labels.length-1;
     timelineView={start:Math.max(0,end-(days===1?23:days-1)),end};
+    timelineY=null;
     drawChart(timelineHistory);
   }
   function clearTimelineDrag() {
@@ -322,22 +331,28 @@
     root.onpointerdown=event=>{
       if (!timelineHistory || timelineDrag || event.button!==0) return;
       const pos=timelinePosition(event);
-      if (!pos || pos.x<left || pos.x>right || pos.y<top || pos.y>300) return;
+      if (!pos || pos.x<0 || pos.x>right || pos.y<top || pos.y>300 || pos.x<left && pos.y>bottom) return;
       event.preventDefault(); root.focus({preventScroll:true});
-      const mode=pos.y>=bottom?'zoom':'pan';
-      timelineDrag={pointerId:event.pointerId,x:pos.x,mode,view:{...timelineView},anchor:(pos.x-left)/width};
-      root.setAttribute('data-dragging',mode); root.style.cursor=mode==='pan'?'grabbing':'ew-resize';
+      const mode=pos.x<left?'zoom-y':pos.y>=bottom?'zoom':'pan';
+      timelineDrag={pointerId:event.pointerId,x:pos.x,y:pos.y,ceiling:timelineCeiling,mode,view:{...timelineView},anchor:(pos.x-left)/width};
+      root.setAttribute('data-dragging',mode); root.style.cursor=mode==='zoom-y'?'ns-resize':mode==='pan'?'grabbing':'ew-resize';
       root.setPointerCapture(event.pointerId);
     };
     root.onpointermove=event=>{
       const pos=timelinePosition(event);
       if (!pos) return;
       if (!timelineDrag) {
-        root.style.cursor=pos.x>=left && pos.x<=right && pos.y>=top && pos.y<=300 ? (pos.y>=bottom?'ew-resize':'grab') : '';
+        root.style.cursor=pos.x>=0 && pos.x<left && pos.y>=top && pos.y<=bottom?'ns-resize':
+          pos.x>=left && pos.x<=right && pos.y>=top && pos.y<=300 ? (pos.y>=bottom?'ew-resize':'grab') : '';
         return;
       }
       if (timelineDrag.pointerId!==event.pointerId) return;
       event.preventDefault();
+      if (timelineDrag.mode==='zoom-y') {
+        timelineY=Math.max(9,Math.min(50,Math.round(timelineDrag.ceiling*Math.exp((pos.y-timelineDrag.y)/100))));
+        drawChart(timelineHistory);
+        return;
+      }
       const delta=pos.x-timelineDrag.x, count=timelineHistory.labels.length;
       timelineView=timelineDrag.mode==='pan' ? ContinentalCharts.panWindow(timelineDrag.view,delta*466/width,count) :
         ContinentalCharts.zoomWindow(timelineDrag.view,delta,timelineDrag.anchor,count);
@@ -347,9 +362,14 @@
     root.onpointerup=end; root.onpointercancel=end; root.onlostpointercapture=end;
     root.ondblclick=()=>resetTimelineView();
     root.onkeydown=event=>{
-      if (!timelineHistory || !['+','=','-','_','Home','ArrowLeft','ArrowRight'].includes(event.key)) return;
+      if (!timelineHistory || !['+','=','-','_','Home','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
       event.preventDefault();
       if (event.key==='Home') return resetTimelineView();
+      if (event.key==='ArrowUp' || event.key==='ArrowDown') {
+        timelineY=Math.max(9,Math.min(50,timelineCeiling+(event.key==='ArrowUp'?-1:1)));
+        drawChart(timelineHistory);
+        return;
+      }
       const count=timelineHistory.labels.length;
       timelineView=event.key.startsWith('Arrow') ? ContinentalCharts.panWindow(timelineView,event.key==='ArrowLeft'?46.6:-46.6,count) :
         ContinentalCharts.zoomWindow(timelineView,['+','='].includes(event.key)?60:-60,.5,count);
@@ -475,7 +495,7 @@
     const request=++timelineRequest, requestedDays=days;
     try {
       const urls=['/api/status',`/api/timeline?days=${requestedDays}`,'/api/runs',
-        requestedDays===1?'/api/timeline?days=1&hourly_history=1':'/api/timeline?days=90'];
+        requestedDays===1?'/api/timeline?days=1&hourly_history=1':'/api/timeline?days=186'];
       const [status,timeline,runs,history]=await Promise.all(urls.map(async url=>{
         const response=await fetch(url,{cache:'no-store'});
         if(!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -592,7 +612,7 @@
       http: ['HTTP/HTTPS: requisições classificadas', 'Mede o volume de requisições web classificadas pela Cloudflare como provavelmente humanas, excluindo as automatizadas. Cada continente é comparado à mediana da mesma hora UTC dos 30 dias anteriores. 50 significa atividade habitual, valores inferiores indicam redução e superiores indicam aumento. A escala é um índice relativo, não uma contagem de pessoas nem o total de requisições.'],
       os: ['Monitoramento por sistema operacional', 'Windows, macOS, Linux, iOS e Android: volume global de requisições web classificadas como humanas. Cada indicador compara a última hora completa à mediana da mesma hora e dia da semana nas quatro semanas anteriores. 50 é a referência normal; abaixo ou acima indica redução ou aumento. Atenção, intermediário e altíssimo seguem os limites de queda históricos de cada sistema. Os contadores exibem episódios registrados e pendências.'],
       outages: ['OUTAGES Monitor', 'Reúne anomalias de tráfego e interrupções observadas pela Cloudflare. OUTAGES · 24h conta novas anomalias na janela de 24 horas da referência dos dados. OUTAGES Ativos soma outages e anomalias ativos, sem duplicar anomalias vinculadas a outages ativos. Outages · total conta alertas de outage desde a ativação; Não verificados mostra os pendentes de reconhecimento local. Ver alertas abre os detalhes e o histórico; Verifiquei reconhece as pendências. Não representa todas as interrupções da internet.'],
-      incidents: ['Incidências ao longo do tempo', 'Quantidade de eventos distintos registrados pela Cloudflare, agrupados pela data de início. A linha verde representa anomalias de tráfego; a laranja, interrupções (outages). O eixo X mostra horas ou dias, e o Y, a quantidade de ocorrências. A média resume o período selecionado. Zero significa ausência de registros nesse intervalo, não ausência comprovada de problemas.'],
+      incidents: ['Incidências ao longo do tempo', 'Eventos distintos registrados pela Cloudflare, agrupados pela data de início, com até 186 dias de histórico (pelo menos seis meses). Verde: anomalias; laranja: interrupções. Arraste o gráfico para navegar e o eixo X para ajustar o tempo. Arraste o eixo Y para ajustar de 9 a 50 incidências, com uma linha por incidência; picos acima de 50 expandem a escala automaticamente. As setas para cima/baixo também ajustam Y; duplo clique ou Home restaura. A média resume o período selecionado. Zero indica ausência de registros, não ausência comprovada de problemas.'],
       history: ['Histórico das verificações', 'Exibe os últimos 20 ciclos de coleta registrados no SQLite. Coleta: data e horário da execução. Estado: OK, parcial ou indisponível. Consultas API: quantidade de requisições realizadas. Regiões: continentes com dados disponíveis nas duas fontes. Erros: quantidade de falhas registradas no ciclo.']
     };
     const popup = document.getElementById('card-help-popup');

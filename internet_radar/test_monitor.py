@@ -49,7 +49,7 @@ class TimelineTests(unittest.TestCase):
         radar.save_events(self.conn, "anomalies", [
             {"uuid": "after-midnight", "startDate": radar.stamp(after_midnight)}])
         with patch.object(radar, "utc_now", return_value=NOW):
-            for days in (1, 7, 30, 90):
+            for days in (1, 7, 30, 90, radar.INCIDENCE_HISTORY_DAYS):
                 with self.subTest(days=days):
                     timeline = radar.dashboard_timeline(self.conn, days, "America/Sao_Paulo")
                     self.assertEqual(sum(timeline["outages"]), 1)
@@ -62,17 +62,68 @@ class TimelineTests(unittest.TestCase):
                         self.assertEqual(timeline["outages"][-2:], [1, 0])
                         self.assertEqual(timeline["anomalies"][-2:], [0, 1])
 
-    def test_hourly_history_covers_90_days_and_retains_hourly_counts(self):
-        old = NOW - timedelta(days=60, hours=3)
+    def test_hourly_history_covers_six_months_and_retains_hourly_counts(self):
+        old = NOW - timedelta(days=150, hours=3)
         radar.save_events(self.conn, "anomalies", [
             {"uuid": "historical", "startDate": radar.stamp(old)}])
         with patch.object(radar, "utc_now", return_value=NOW):
             history = radar.dashboard_timeline(self.conn, 1, "America/Sao_Paulo", hourly_history=True)
             recent = radar.dashboard_timeline(self.conn, 1, "America/Sao_Paulo")
-        self.assertEqual(len(history["buckets"]), 2160)
+        self.assertEqual(len(history["buckets"]), radar.INCIDENCE_HISTORY_DAYS*24)
         self.assertEqual(history["buckets"][-24:], recent["buckets"])
-        self.assertEqual(history["anomalies"][-1444], 1)
+        self.assertEqual(history["anomalies"][-3604], 1)
         self.assertEqual(sum(recent["anomalies"]), 0)
+
+    def test_daily_history_includes_six_month_old_events_without_changing_recent_views(self):
+        old = NOW - timedelta(days=184)
+        radar.save_events(self.conn, "outages", [{"id":"six-month-old", "startDate":radar.stamp(old)}])
+        with patch.object(radar, "utc_now", return_value=NOW):
+            history = radar.dashboard_timeline(self.conn, radar.INCIDENCE_HISTORY_DAYS, "America/Sao_Paulo")
+            recent = radar.dashboard_timeline(self.conn, 90, "America/Sao_Paulo")
+        self.assertEqual(len(history["labels"]), 186)
+        self.assertEqual(sum(history["outages"]), 1)
+        self.assertEqual(sum(recent["outages"]), 0)
+        self.assertEqual(history["outages"][-90:], recent["outages"])
+
+
+class HistoricalImportTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = radar.connect(Path(":memory:"))
+        self.addCleanup(self.conn.close)
+        self.conn.execute("UPDATE alert_state SET initialized=1")
+        self.conn.commit()
+
+    def test_paginated_backfill_is_idempotent_and_does_not_create_old_alerts(self):
+        radar.record_outage_alerts(self.conn, [{"id":"existing-pending", "startDate":radar.stamp(NOW)}])
+        notifications = radar.pending_notifications(self.conn)
+        counts = radar.alert_counts(self.conn)
+        records = {
+            "/radar/annotations/outages": ("annotations", [{"id":"old-outage-"+str(i),
+                "eventType":"OUTAGE", "startDate":radar.stamp(NOW-150*radar.DAY-i*radar.HOUR)} for i in range(300)]),
+            "/radar/traffic_anomalies": ("trafficAnomalies", [{"uuid":"old-anomaly-"+str(i),
+                "status":"VERIFIED", "startDate":radar.stamp(NOW-150*radar.DAY-i*radar.HOUR)} for i in range(320)])}
+        def get(endpoint, params):
+            p = dict(params)
+            field, rows = records[endpoint]
+            offset, limit = int(p["offset"]), int(p["limit"])
+            return {field:rows[offset:offset+limit]}
+        client = Mock(conn=self.conn, get=Mock(side_effect=get))
+        for _ in range(2):
+            result = radar.backfill_events(client, NOW-190*radar.DAY, NOW)
+            self.assertEqual(result["sources"]["outages"]["received"], 300)
+            self.assertEqual(result["sources"]["anomalies"]["received"], 320)
+            self.assertEqual(radar.pending_notifications(self.conn), notifications)
+            self.assertEqual(radar.alert_counts(self.conn), counts)
+        self.assertEqual(result["sources"]["outages"]["added"], 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0], 620)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM event_revisions").fetchone()[0], 620)
+        self.assertEqual(client.get.call_count, 16)
+
+    def test_invalid_backfill_window_does_not_call_the_api(self):
+        client = Mock(conn=self.conn)
+        for start in (NOW, NOW+radar.DAY, NOW-365*radar.DAY):
+            with self.assertRaises(ValueError): radar.backfill_events(client, start, NOW)
+        client.get.assert_not_called()
 
 
 class EventDetailsTests(unittest.TestCase):
@@ -567,7 +618,9 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual((status["alerts"]["pending"],status["os"]["pending"]),(1,1))
             with urlopen(base+"/api/timeline?days=1&hourly_history=1") as response:
                 history = json.load(response)
-            self.assertEqual(len(history["buckets"]), 2160)
+            self.assertEqual(len(history["buckets"]), radar.INCIDENCE_HISTORY_DAYS*24)
+            with urlopen(base+"/api/timeline?days=186") as response:
+                self.assertEqual(len(json.load(response)["labels"]), 186)
             for query in ("days=90&hourly_history=1", "days=1&hourly_history=2"):
                 with self.assertRaises(HTTPError) as error:
                     urlopen(base+"/api/timeline?"+query)
