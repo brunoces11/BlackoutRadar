@@ -10,3 +10,8 @@ ENV/
 .idea/
 .vscode/
 *.log
+env.txt
+internet_radar/data/
+internet_radar/logs/
+internet_radar/tzdata/
+internet_radar/tzdata-*.dist-info/

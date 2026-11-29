@@ -1,0 +1,12 @@
+{
+  "versao_criterios": "1.0",
+  "arquivo_origem": "btc_ohlc_10_anos.csv",
+  "sha256_origem": "565334401964e2d699789d203a3728669c090afe24304a267fb0318153ab3c0a",
+  "candles_fechados": 3649,
+  "primeiro_candle_utc": "2016-10-28T00:00:00.000+00:00",
+  "ultimo_candle_utc": "2026-10-24T08:00:00.000+00:00",
+  "consolidacoes": 73,
+  "rompimentos": 73,
+  "impulsos": 248,
+  "observacao": "Catálogo experimental retrospectivo; não é sinal de negociação."
+}

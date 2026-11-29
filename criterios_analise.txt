@@ -1,0 +1,233 @@
+BITGRIND — CRITÉRIOS DE ANÁLISE
+Versão de referência: 1.0 (exploratória)
+Data: 2026-10-28
+
+1. FINALIDADE E STATUS
+
+Este documento concentra as regras atualmente propostas para transformar candles
+diários do Bitcoin em candidatos a acontecimentos de mercado. O objetivo imediato
+é obter um catálogo reproduzível de consolidações em escala próxima de 75 casos
+no histórico disponível. Nenhuma regra aqui comprova previsibilidade, define uma
+oportunidade de investimento ou representa validação estatística definitiva.
+
+O arquivo btc_ohlc_10_anos.csv é a fonte de preços adotada para a versão 1.
+A classificação humana não faz parte desta versão. Os eventos são derivados dos
+preços; o CSV original deve permanecer intacto. Não há ingestão no Neo4j definida
+por este documento.
+
+2. DADOS E CONTROLE DE QUALIDADE
+
+Fonte principal: btc_ohlc_10_anos.csv. Na verificação que fundamentou esta versão,
+ele continha 3.650 linhas, de 2016-10-28 a 2026-10-25. O último candle estava
+aberto, restando 3.649 candles fechados para análise. Antes de cada execução,
+conferir novamente quantidade, datas, ordenação, duplicações, lacunas, valores
+positivos, integridade OHLC e indicador candle_closed.
+
+Usar somente candles fechados. As datas e os horários reais devem vir de
+candle_start_utc e candle_end_utc; datetime é uma etiqueta diária. A Bitfinex
+spot cobre 2016-10-28 a 2018-08-13, com início diário às 00:00 UTC. A Deribit
+BTC-PERPETUAL começa em 2018-08-14, com início diário às 08:00 UTC. Não criar
+um mesmo evento que atravesse essa mudança de fonte, instrumento e janela diária.
+Analisar resultados por fonte além do total combinado.
+
+Não usar as colunas de fluxo, delta ou CVD como variáveis históricas gerais:
+na verificação inicial, elas cobriam apenas dois candles. Volume da Bitfinex e
+da Deribit também não deve ser comparado sem normalização e ressalvas.
+
+3. MEDIDAS BÁSICAS
+
+Para cada candle, calcular true range (TR) como o maior entre:
+  a) máxima menos mínima do dia;
+  b) módulo de máxima menos fechamento anterior;
+  c) módulo de mínima menos fechamento anterior.
+
+O ATR20 usado para avaliar um possível início de consolidação é a média dos
+20 TR dos candles fechados ANTERIORES ao início. O candle avaliado e qualquer
+candle futuro não entram nessa média. Não transportar a referência entre
+Bitfinex e Deribit. Se não houver histórico suficiente, não classificar.
+
+Para uma janela inicial com fechamentos C1,...,Cw, calcular a eficiência
+direcional como |Cw-C1| / soma(|Ct-C(t-1)|), para t=2,...,w. Se o denominador
+for zero, considerar a eficiência igual a zero. O valor varia de 0 a 1;
+valores altos indicam deslocamento quase unidirecional.
+
+4. DETECTOR PRINCIPAL DE CONSOLIDAÇÃO — VERSÃO 1.0
+
+Examinar os candles em ordem cronológica, sem exigir impulso anterior. Em cada
+data, tentar primeiro a janela curta de 5 candles; caso ela não passe, tentar
+a janela de 7 candles. Uma janela pode iniciar uma consolidação se satisfizer
+TODAS as condições pertinentes:
+
+  - Os candles da janela pertencem à mesma fonte.
+  - Todos estão fechados e o ATR20 anterior ao primeiro candle existe.
+  - Janela de 5 dias: máxima da janela menos mínima da janela <= 1,00 ATR20.
+  - Janela de 7 dias: máxima da janela menos mínima da janela <= 1,35 ATR20.
+  - Eficiência direcional da janela <= 0,70.
+  - O primeiro candle da janela é posterior ao último evento já selecionado,
+    inclusive ao candle de seu rompimento, quando houver.
+
+As máximas e mínimas dessa primeira janela formam limites FIXOS para observar
+o desfecho do episódio. O início pode ser atribuído retrospectivamente ao
+primeiro candle da janela, mas a existência da consolidação só fica conhecida
+depois do fechamento do quinto ou do sétimo candle, conforme o caso.
+
+O limite de 5 dias é mais exigente para permitir consolidações curtas sem
+aceitar qualquer pausa do preço. A alternativa de 7 dias admite uma formação
+mais lenta. São limiares operacionais escolhidos para a escala exploratória
+desejada, não constantes naturais do mercado.
+
+5. FIM DA CONSOLIDAÇÃO E PRIMEIRO ROMPIMENTO
+
+A partir do candle seguinte à janela inicial, procurar o primeiro fechamento:
+  - acima do limite superior + 0,25 ATR20: rompimento de alta; ou
+  - abaixo do limite inferior - 0,25 ATR20: rompimento de baixa.
+
+Usar o mesmo ATR20 fixado no início do episódio. Máximas ou mínimas intradiárias
+que ultrapassem a faixa, sem fechamento além da margem, não confirmam esse
+rompimento diário. A consolidação termina no candle anterior ao rompimento.
+A duração é o número de candles fechados entre início e fim, inclusive.
+
+Procurar o rompimento por até 45 dias contados do início, inclusive. Se ele
+não ocorrer até o limite observado, marcar o episódio como censurado, sem
+inventar data ou direção de rompimento. A proximidade do fim do CSV também
+pode produzir censura. Não atravessar a mudança Bitfinex–Deribit.
+
+Depois de um episódio, só aceitar uma nova janela inicial inteiramente
+posterior ao seu rompimento ou ao seu fim censurado. Na varredura usada para
+esta referência, a primeira janela de 5 dias elegível termina cinco candles
+depois do rompimento; uma janela de 7 dias também precisa respeitar a regra
+de não sobreposição. Assim, dois episódios não compartilham candles.
+
+6. FALSO ROMPIMENTO E CONTINUIDADE
+
+Classificar o primeiro rompimento como falso, para esta versão exploratória,
+se algum dos três fechamentos seguintes retornar à faixa inicial, incluindo
+seus limites. Caso contrário, registrar ausência desse retorno de 3 dias.
+Não interpretar essa etiqueta como prova de que o rompimento fracassou em
+todos os horizontes. Quando faltarem três candles posteriores, deixar a
+classificação pendente.
+
+Registrar separadamente a variação do preço após 5 dias e a persistência do
+movimento. Esses são resultados posteriores; jamais usá-los como atributos
+disponíveis antes ou no instante do primeiro rompimento.
+
+7. IMPULSO ANTERIOR — ENTIDADE SECUNDÁRIA, NÃO FILTRO
+
+Não exigir impulso para criar uma consolidação. Para formar candidatos a
+impulso operacional, avaliar janelas de movimento de 3 a 10 dias dentro de
+uma única fonte. O preço-base é o fechamento imediatamente anterior ao
+primeiro candle de movimento. Calcular o desvio-padrão amostral dos 20
+retornos logarítmicos diários encerrados no preço-base. Para cada duração k:
+  - z = |ln(preço_final/preço_base)| / (desvio-padrão * raiz(k));
+  - eficiência direcional = deslocamento logarítmico absoluto dividido pela
+    soma dos deslocamentos logarítmicos absolutos dos k dias.
+Aceitar janelas com z >= 1,5 e eficiência >= 0,65. Descartar períodos sem
+histórico suficiente ou com desvio-padrão zero.
+
+Para remover sobreposição, ordenar candidatos por z decrescente, depois por
+início e fim crescentes; selecionar somente janelas cujos candles de movimento
+não tenham sido selecionados. Ordenar os impulsos resultantes cronologicamente.
+Esta escolha usa o conjunto histórico para decidir entre candidatos que se
+sobrepõem: o evento é uma classificação RETROSPECTIVA, não um sinal disponível
+em tempo real. A duração registrada é a da janela escolhida, não a duração
+comprovada de um movimento direcional completo.
+
+Vincular à consolidação apenas o impulso selecionado mais próximo que termine
+antes do início dela, na mesma fonte, e tenha separação máxima de 7 candles
+entre os dois. Guardar também essa separação. Não criar vínculo se essas
+condições falharem. A ausência de impulso vinculado não elimina a consolidação.
+Essa ligação é uma convenção temporal, não evidência de causalidade.
+
+O critério antigo de impulso fixo de 5 dias, usado nos estudos anteriores,
+permanece apenas como comparação histórica; ele não governa a entidade
+Impulso do catálogo 1.0.
+
+8. ESTRUTURA INTERNA E FLAGS
+
+Registrar inicialmente como características numéricas: inclinação dos
+fechamentos, amplitude, volatilidade, compressão entre trechos, quantidade
+de oscilações internas e posição do fechamento dentro da faixa. Sempre
+identificar o momento em que cada medida ficou disponível.
+
+Não existe ainda critério quantitativo definitivo para chamar um episódio de
+flag ascendente, flag descendente, canal, triângulo ou compressão confirmada.
+Essas categorias NÃO devem ser atribuídas apenas por semelhança visual ou
+por uma inclinação retrospectiva. Os candles diários limitam a identificação
+de estruturas intradiárias e de toques precisos nos limites.
+
+9. SIMILARIDADE E VALIDAÇÃO
+
+Não há limiar definitivo para a relação SEMELHANTE_A. Uma comparação futura
+deve usar somente características conhecidas no mesmo estágio dos episódios,
+por exemplo após o quinto ou o sétimo candle. Registrar variáveis, escala,
+pontuação e versão do método. Duração final, direção do rompimento e retorno
+posterior não podem participar da similaridade de uma consolidação ainda em
+formação.
+
+Avaliar qualquer utilidade preditiva em ordem temporal, treinando apenas com
+episódios anteriores à data avaliada. Comparar com referências simples e
+informar incerteza, falsos positivos e mudanças entre períodos. Os testes
+exploratórios anteriores não mostraram vantagem da similaridade sobre uma
+referência simples; isso não valida nem invalida outros métodos.
+
+10. VENCIMENTOS E GRAFO
+
+Os arquivos de vencimento disponíveis cobrem principalmente contratos de
+2026–2027. Não criar relações históricas com eventos de anos anteriores sem
+dados efetivos. PROXIMO_DE e ASSOCIADO_A devem representar proximidade ou
+associação documentada, jamais causalidade presumida.
+
+O catálogo derivado dos candles deverá guardar, para cada evento: ID estável,
+fonte, timestamps reais, estado, início e fim, limites, medidas, versão dos
+critérios e referências aos candles de origem. Só depois de conferir esse
+catálogo se deve criar nós e relações no Neo4j. Este documento não autoriza
+nem executa a ingestão.
+
+11. RESULTADO DE REFERÊNCIA E SENSIBILIDADE
+
+Aplicando a regra principal aos 3.649 candles fechados examinados:
+  - 73 consolidações candidatas: 12 Bitfinex e 61 Deribit.
+  - 31 começaram pela janela de 5 dias; 42 pela de 7 dias.
+  - Duração mediana de 10 dias; 64 episódios duraram de 5 a 15 dias.
+  - 41 primeiros rompimentos de alta e 32 de baixa.
+  - 18 retornos à faixa em até 3 dias pelo critério de falso rompimento.
+  - Apenas 5 tinham impulso forte imediatamente anterior pelo critério
+    antigo de 5 dias, usado para comparação histórica.
+
+Na implementação da entidade Impulso descrita na seção 7, o mesmo CSV
+produziu 248 candidatos operacionais retrospectivos; 43 das 73 consolidações
+tiveram um impulso vinculado pela regra de proximidade de até 7 candles.
+Esses números não são diretamente comparáveis aos 5 casos do critério antigo,
+porque as definições de impulso são diferentes.
+
+A estimativa anterior de 72 usava 1,30 ATR na janela de 7 dias e permitia,
+em uma situação específica, reutilizar um dia do episódio anterior numa
+nova janela de 7 dias. Corrigida a não sobreposição e ajustado o limite da
+janela de 7 dias para 1,35 ATR, o resultado reproduzível é 73. Com 1,30 ATR
+e não sobreposição estrita, seriam 68; com 1,40 ATR, 84. A meta de cerca de
+75 casos orientou a calibração e não deve ser usada como evidência de que
+o mercado contém exatamente esse número de consolidações.
+
+12. ALTERAÇÕES FUTURAS DAS REGRAS
+
+Qualquer mudança em janela, ATR, margem, eficiência, duração máxima,
+desempate ou seleção de eventos deve gerar nova versão dos critérios e nova
+contagem. Não sobrescrever silenciosamente eventos calculados por outra
+versão. Antes de adotar uma mudança, comparar exemplos históricos, períodos
+por fonte e estabilidade dos resultados. Preservar a distinção entre dados
+observados, classificação experimental e conclusão validada.
+
+13. IMPLEMENTAÇÃO E ARQUIVOS DERIVADOS
+
+O script analisar_eventos.py executa esta versão do catálogo separadamente de
+coletar_dados.py. Sua execução padrão lê btc_ohlc_10_anos.csv e cria, na pasta
+catalogo/, consolidacoes.csv, rompimentos.csv, impulsos.csv e manifesto.json.
+O manifesto registra a versão, a contagem e o SHA-256 do CSV de origem para
+permitir verificar a proveniência. Cada CSV de evento contém IDs estáveis,
+fonte e índices de referência aos candles; a consolidação guarda IDs do
+rompimento e, quando existir, do impulso anterior.
+
+A execução padrão recusa substituir arquivos do catálogo já existentes.
+Atualizar esses arquivos derivados exige a opção explícita --substituir.
+Essa opção não modifica os CSVs de preços, o coletor ou o Neo4j. Para conferir
+os resultados e casos de borda, executar a suíte test_analisar_eventos.py.
