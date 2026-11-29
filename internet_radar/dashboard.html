@@ -267,7 +267,7 @@
     $('chart').replaceChildren();
     const left=48, right=16, top=18, bottom=38, width=900-left-right, height=300-top-bottom;
     const n=data.labels.length, maxValue=Math.max(1, ...data.anomalies, ...data.outages);
-    const step=Math.max(1, Math.ceil(maxValue/4)), ceiling=Math.ceil(maxValue/step)*step;
+    const step=Math.max(1, Math.ceil(maxValue/9)), ceiling=step*9;
     const x=i => left + i*width/Math.max(1,n-1);
     const y=value => top + height*(1-value/ceiling);
     for (let value=0; value<=ceiling; value+=step) {
