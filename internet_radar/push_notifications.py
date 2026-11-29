@@ -1,20 +1,122 @@
 """Deliver new Radar notifications without blocking collection or audio."""
 
 from contextlib import closing
+import json
 import logging
 import re
 import sqlite3
 import threading
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
+PROVIDERS = ("ntfy", "pushover")
+PUSHOVER_URL = "https://api.pushover.net/1/messages.json"
+
+
+class PushRejected(OSError):
+    """A request that must not be retried unchanged indefinitely."""
+
+    def __init__(self, message, retry_after=float("inf")):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class PushSettings:
+    def __init__(self, db_path, config):
+        self.db_path = db_path
+        self.config = config
+        self.test_generation = 0
+
+    @staticmethod
+    def initialize(conn):
+        conn.execute("""CREATE TABLE IF NOT EXISTS push_settings (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            provider TEXT NOT NULL CHECK(provider IN ('ntfy','pushover'))
+        )""")
+        conn.execute("INSERT OR IGNORE INTO push_settings VALUES (1,'ntfy')")
+
+    def credentials(self, provider):
+        if provider == "ntfy":
+            topic = self.config("RADAR_NTFY_TOPIC") or ""
+            return (topic,) if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic) else None
+        if provider == "pushover":
+            token = self.config("RADAR_PUSHOVER_APP_TOKEN") or ""
+            user = self.config("RADAR_PUSHOVER_USER_KEY") or ""
+            return (token, user) if all(re.fullmatch(r"[A-Za-z0-9]{30}", v) for v in (token, user)) else None
+        return None
+
+    def active(self):
+        with closing(sqlite3.connect(self.db_path, timeout=10)) as conn:
+            return conn.execute("SELECT provider FROM push_settings WHERE id=1").fetchone()[0]
+
+    def target(self):
+        provider = self.active()
+        return provider, self.credentials(provider)
+
+    def status(self):
+        return {"provider": self.active(), "providers": {
+            provider: {"configured": self.credentials(provider) is not None}
+            for provider in PROVIDERS}}
+
+    def select(self, provider):
+        if provider not in PROVIDERS or self.credentials(provider) is None:
+            raise ValueError("Provedor invalido ou credenciais ausentes no .env")
+        with closing(sqlite3.connect(self.db_path, timeout=10)) as conn, conn:
+            conn.execute("UPDATE push_settings SET provider=? WHERE id=1", (provider,))
+        return self.status()
+
+    def send_test(self):
+        provider, credentials = self.target()
+        if credentials is None:
+            raise ValueError("Configure as credenciais antes de testar")
+        self.send(provider, credentials, "Internet Radar", "Notificacao de teste do Internet Radar.", "3")
+        self.test_generation += 1
+        return {"provider": provider, "accepted": True}
+
+    @staticmethod
+    def send(provider, credentials, title, message, priority):
+        if provider == "ntfy":
+            request = urllib.request.Request("https://ntfy.sh/" + credentials[0],
+                data=message.encode("utf-8"), method="POST",
+                headers={"Title": title, "Priority": priority, "Content-Type": "text/plain; charset=utf-8"})
+            with urllib.request.urlopen(request, timeout=10) as response:
+                if response.status not in (200, 201):
+                    raise OSError("ntfy retornou HTTP " + str(response.status))
+            return
+        # Pushover priority 1 is high; priority 2 requires emergency retry/expiry.
+        request = urllib.request.Request(PUSHOVER_URL, method="POST",
+            data=urllib.parse.urlencode({"token": credentials[0], "user": credentials[1],
+                "title": title, "message": message[:1024],
+                "priority": "1" if priority in ("4", "5") else "0"}).encode("utf-8"),
+            headers={"Content-Type": "application/x-www-form-urlencoded"})
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                if response.status != 200:
+                    raise OSError("Pushover retornou HTTP " + str(response.status))
+                try:
+                    result = json.load(response)
+                except (ValueError, UnicodeError):
+                    raise OSError("Resposta invalida do Pushover") from None
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            exc.close()
+            if 400 <= status < 500:
+                raise PushRejected(f"Pushover rejeitou a notificacao (HTTP {status})",
+                    retry_after=3600 if status == 429 else float("inf")) from None
+            raise OSError(f"Pushover retornou HTTP {status}") from None
+        if not isinstance(result, dict) or result.get("status") != 1:
+            raise PushRejected("Pushover nao aceitou a notificacao")
+
+
 class PushNotifications:
-    def __init__(self, db_path, topic):
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic):
+    def __init__(self, db_path, topic=None, *, settings=None):
+        if settings is None and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic or ""):
             raise ValueError("Topico ntfy invalido")
         self.db_path = db_path
-        self.url = "https://ntfy.sh/" + topic
+        self.settings = settings or PushSettings(db_path, lambda name: topic if name == "RADAR_NTFY_TOPIC" else None)
         self.stopped = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -22,6 +124,7 @@ class PushNotifications:
         # Initialize before starting collection; do not send historical alerts.
         with closing(sqlite3.connect(self.db_path, timeout=10)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
+            self.settings.initialize(conn)
             conn.execute("CREATE TABLE IF NOT EXISTS push_cursor (id INTEGER PRIMARY KEY CHECK(id=1), last_id INTEGER NOT NULL)")
             conn.execute("INSERT OR IGNORE INTO push_cursor SELECT 1, COALESCE(MAX(notification_id),0) FROM alert_notifications")
         self.thread.start()
@@ -31,6 +134,9 @@ class PushNotifications:
         self.thread.join(timeout=12)
 
     def _send(self, row):
+        provider, credentials = self.settings.target()
+        if credentials is None:
+            return False
         if row["source"] == "outage":
             title = "TESTE - Outage" if row["is_simulation"] else "Novo outage"
             message = "Outage de rede: " + (row["location"] or "local nao informado")
@@ -40,15 +146,18 @@ class PushNotifications:
             level = "altissimo" if row["level"] == 2 else "intermediario"
             message = "Anomalia em " + (row["os"] or "sistema desconhecido") + ": nivel " + level
             priority = "5" if row["level"] == 2 else "3"
-        request = urllib.request.Request(self.url, data=message.encode("utf-8"), method="POST",
-            headers={"Title": title, "Priority": priority, "Content-Type": "text/plain; charset=utf-8"})
-        with urllib.request.urlopen(request, timeout=10) as response:
-            if response.status not in (200, 201):
-                raise OSError("ntfy retornou HTTP " + str(response.status))
+        self.settings.send(provider, credentials, title, message, priority)
 
     def _run(self):
+        blocked = None
+        blocked_until = 0
         while not self.stopped.is_set():
             try:
+                target = self.settings.target()
+                signature = (target, self.settings.test_generation)
+                if signature == blocked and time.monotonic() < blocked_until:
+                    self.stopped.wait(2)
+                    continue
                 with closing(sqlite3.connect(self.db_path, timeout=10)) as conn:
                     conn.row_factory = sqlite3.Row
                     row = conn.execute("""SELECT n.notification_id,n.source,n.level,
@@ -60,10 +169,18 @@ class PushNotifications:
                     if row is None:
                         self.stopped.wait(2)
                         continue
-                    self._send(row)
+                    if self._send(row) is False:
+                        self.stopped.wait(2)
+                        continue
                     with conn:
                         conn.execute("UPDATE push_cursor SET last_id=? WHERE id=1", (row["notification_id"],))
                     logging.info("Push enviado para notificacao %s", row["notification_id"])
+            except PushRejected as exc:
+                # Invalid requests should not be repeated; allow credential/provider
+                # changes, a successful manual test, or periodic quota recovery.
+                blocked = signature
+                blocked_until = time.monotonic() + exc.retry_after
+                logging.warning("%s; envio pendente ate a correcao ou nova tentativa", exc)
             except (OSError, sqlite3.Error, ValueError, urllib.error.URLError):
-                logging.exception("Falha no envio push; nova tentativa em 30 segundos")
+                logging.warning("Falha no envio push; nova tentativa em 30 segundos")
                 self.stopped.wait(30)

@@ -1,0 +1,105 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.CountryTraffic = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+  const number = new Intl.NumberFormat('pt-BR', {minimumFractionDigits: 1, maximumFractionDigits: 1});
+  const names = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['pt-BR'], {type: 'region'}) : null;
+  const labels = {normal: 'Normal', relevant: 'Relevante', critical: 'Crítico', unknown: 'Sem dados'};
+
+  function percentage(value) {
+    return Number.isFinite(value) ? `${number.format(value)}%` : '—';
+  }
+
+  function variation(value, status) {
+    if (!Number.isFinite(value)) return {text: '—', className: 'country-neutral'};
+    const className = status === 'critical' ? 'country-variation-critical' :
+      status === 'relevant' ? 'country-variation-relevant' : 'country-variation-normal';
+    if (Math.abs(value) < .05) return {text: '▸ 0,0%', className};
+    if (value > 0) return {text: `▲ +${percentage(value)}`, className};
+    return {text: `▼ −${percentage(-value)}`, className};
+  }
+
+  function visibleRows(countries, expanded) {
+    return countries.slice(0, expanded ? 30 : 10);
+  }
+
+  function dateText(value, timezone) {
+    if (!value) return '—';
+    const point = new Date(value);
+    if (!Number.isFinite(point.getTime())) return '—';
+    return new Intl.DateTimeFormat('pt-BR', {dateStyle: 'short', timeStyle: 'short', timeZone: timezone || 'UTC'}).format(point);
+  }
+
+  function init() {
+    const body = document.getElementById('country-rows');
+    const expand = document.getElementById('country-expand');
+    const health = document.getElementById('country-health');
+    let data = null, expanded = false, loading = false;
+    function cell(row, text, className) {
+      const td = document.createElement('td');
+      if (className) td.className = className;
+      if (text) td.textContent = text;
+      row.append(td);
+      return td;
+    }
+    function render() {
+      const countries = Array.isArray(data?.countries) ? data.countries : [];
+      const rows = visibleRows(countries, expanded);
+      body.replaceChildren();
+      for (const [index, item] of rows.entries()) {
+        const row = document.createElement('tr');
+        const country = cell(row);
+        const rank = document.createElement('span');
+        rank.className = 'country-rank'; rank.textContent = `${index + 1}.`;
+        const code = document.createElement('span');
+        code.className = 'country-code'; code.textContent = item.code;
+        let title = item.name || item.code;
+        try { title = names?.of(item.code) || title; } catch (_) { /* Use API name. */ }
+        country.append(rank, document.createTextNode(title), code);
+        cell(row, percentage(item.reference_share));
+        cell(row, percentage(item.current_share));
+        const state = Object.hasOwn(labels, item.status) ? item.status : 'unknown';
+        const change = variation(item.variation, state);
+        cell(row, change.text, change.className);
+        const status = cell(row);
+        const badge = document.createElement('span'); badge.className = 'country-status';
+        const dot = document.createElement('i'); dot.className = `country-dot ${state}`; dot.setAttribute('aria-hidden', 'true');
+        badge.append(dot, document.createTextNode(labels[state])); status.append(badge);
+        if (state === 'unknown' && item.error) status.title = item.error;
+        body.append(row);
+      }
+      if (!rows.length) {
+        const row = document.createElement('tr'), td = cell(row, 'Aguardando dados reais da Cloudflare Radar.', 'muted');
+        td.colSpan = 5; body.append(row);
+      }
+      expand.disabled = countries.length <= 10;
+      expand.setAttribute('aria-expanded', String(expanded && countries.length > 10));
+      expand.textContent = expanded ? 'Recolher para 10 países ▴' : 'Expandir para 30 países ▾';
+      const timezone = data?.timezone;
+      const parts = [data?.fresh ? `Hora de referência: ${dateText(data.current_hour, timezone)}` : 'Hora de referência indisponível ou atrasada'];
+      if (data?.reference_start && data?.reference_end) parts.push(`Ranking: ${dateText(data.reference_start, timezone)} a ${dateText(data.reference_end, timezone)}`);
+      else if (data?.reference_end) parts.push(`Ranking de 90 dias até ${dateText(data.reference_end, timezone)}`);
+      parts.push(`${data?.ready || 0}/${data?.total || 30} países com dados completos`);
+      if (data?.error) parts.push(`Coleta parcial: ${data.error}`);
+      health.textContent = parts.join(' · ');
+    }
+    async function load() {
+      if (loading) return;
+      loading = true;
+      try {
+        const response = await fetch('/api/countries', {cache: 'no-store'});
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        data = await response.json(); render();
+      } catch (error) {
+        data = null; render();
+        health.textContent = `Falha ao atualizar países: ${error.message}. Aguardando nova coleta.`;
+      } finally { loading = false; }
+    }
+    expand.addEventListener('click', () => { expanded = !expanded; render(); });
+    load(); setInterval(load, 60000);
+  }
+
+  return {init, percentage, variation, visibleRows};
+});

@@ -30,8 +30,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import os_monitor
 import continental_monitor
+import country_monitor
 import event_details
-from push_notifications import PushNotifications
+from push_notifications import PushNotifications, PushSettings
 
 
 UTC = timezone.utc
@@ -140,6 +141,7 @@ def connect(path: Path) -> sqlite3.Connection:
         raise RuntimeError("Versao de schema desconhecida; banco preservado sem migracao")
     os_monitor.initialize(conn)
     continental_monitor.initialize(conn)
+    country_monitor.initialize(conn)
     with conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS outage_alerts (
             outage_id TEXT PRIMARY KEY, start_at TEXT, location TEXT NOT NULL,
@@ -163,6 +165,7 @@ def connect(path: Path) -> sqlite3.Connection:
             (source,event_key,level,created_at,acknowledged_at)
             SELECT 'outage',outage_id,1,alerted_at,acknowledged_at FROM outage_alerts
             WHERE alerted_at IS NOT NULL ORDER BY alerted_at,rowid""")
+        PushSettings.initialize(conn)
         if not versions:
             conn.execute("INSERT INTO schema_meta(version) VALUES (?)", (SCHEMA_VERSION,))
         elif versions != [SCHEMA_VERSION]:
@@ -707,6 +710,12 @@ def run_cycle(conn: sqlite3.Connection, token: str, args, sound: AlertSound | No
                 logging.warning("Continentes %s %s: %s", source, code, exc)
     coverage = continental_monitor.summary(conn, utc_now(), args.interval)
     reference = parse_date(coverage.pop("reference_at"))
+    # The country panel has its own coverage and must not invalidate existing monitors.
+    try:
+        country_monitor.collect(client, started, reference, RadarError)
+    except (RadarError, ValueError, sqlite3.Error) as exc:
+        country_monitor.record_error(conn, started, exc)
+        logging.warning("Países indisponíveis: %s", exc)
     complete = len(coverage["regions_complete"]) == len(continental_monitor.CONTINENTS)
     state = "OK" if complete and not errors else "PARCIAL" if any(
         source["ready"] for source in coverage["sources"].values()) else "INDISPONIVEL"
@@ -816,9 +825,39 @@ def dashboard_runs(conn: sqlite3.Connection) -> list[dict]:
 
 
 def dashboard_handler(db_path: Path, interval: int, tz_name: str,
-                      sound: AlertSound | None = None):
+                      sound: AlertSound | None = None, push_settings: PushSettings | None = None):
+    push_settings = push_settings or PushSettings(db_path, config_value)
+
     class Handler(BaseHTTPRequestHandler):
+        def _local_admin(self):
+            port = self.server.server_port
+            return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+        def _admin_post(self):
+            if not self._local_admin() or self.headers.get("X-Requested-With") != "internet-radar":
+                return self._error(403, "Requisicao nao autorizada")
+            try:
+                if self.path == "/api/adm/notifications/test":
+                    payload = push_settings.send_test()
+                else:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < size <= 1024 or self.headers.get_content_type() != "application/json":
+                        return self._error(400, "Configuracao invalida")
+                    data = json.loads(self.rfile.read(size))
+                    if not isinstance(data, dict) or not isinstance(data.get("provider"), str):
+                        return self._error(400, "Provedor invalido")
+                    payload = push_settings.select(data["provider"])
+                self._json(200, payload)
+            except ValueError:
+                self._error(400, "Provedor invalido ou credenciais ausentes no .env")
+            except (OSError, sqlite3.Error):
+                # Never expose provider response bodies, URLs, topics or keys.
+                logging.warning("Falha na operacao de notificacoes administrativas")
+                self._error(502, "Falha na operacao. Verifique as credenciais e a conexao com o provedor.")
+
         def do_POST(self):
+            if self.path in ("/api/adm/notifications", "/api/adm/notifications/test"):
+                return self._admin_post()
             if self.path not in ("/api/alerts/acknowledge", "/api/alerts/os/acknowledge", "/api/alerts/simulate"):
                 return self._error(404, "Nao encontrado")
             if self.headers.get("X-Requested-With") != "internet-radar":
@@ -867,8 +906,18 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                 if parsed.path == "/":
                     body = (ROOT / "dashboard.html").read_bytes()
                     content_type = "text/html; charset=utf-8"
+                elif parsed.path in ("/adm", "/adm/", "/api/adm/notifications"):
+                    if not self._local_admin():
+                        return self._error(403, "Requisicao nao autorizada")
+                    if parsed.path == "/api/adm/notifications":
+                        return self._json(200, push_settings.status())
+                    body = (ROOT / "adm.html").read_bytes()
+                    content_type = "text/html; charset=utf-8"
                 elif parsed.path == "/continental_charts.js":
                     body = (ROOT / "continental_charts.js").read_bytes()
+                    content_type = "text/javascript; charset=utf-8"
+                elif parsed.path == "/country_traffic.js":
+                    body = (ROOT / "country_traffic.js").read_bytes()
                     content_type = "text/javascript; charset=utf-8"
                 elif parsed.path == "/event_details.js":
                     body = (ROOT / "event_details.js").read_bytes()
@@ -879,7 +928,7 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                 elif parsed.path == "/target-mode/target-mode.css":
                     body = (ROOT / "target-mode" / "target-mode.css").read_bytes()
                     content_type = "text/css; charset=utf-8"
-                elif parsed.path in ("/api/status", "/api/timeline", "/api/runs", "/api/continents", "/api/events"):
+                elif parsed.path in ("/api/status", "/api/timeline", "/api/runs", "/api/continents", "/api/events", "/api/countries"):
                     with closing(sqlite3.connect(db_path, timeout=5)) as conn:
                         conn.row_factory = sqlite3.Row
                         conn.execute("PRAGMA query_only=ON")
@@ -888,6 +937,9 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                             payload = dashboard_status(conn, interval, tz_name)
                         elif parsed.path == "/api/runs":
                             payload = dashboard_runs(conn)
+                        elif parsed.path == "/api/countries":
+                            payload = country_monitor.status(conn, utc_now())
+                            payload["timezone"] = tz_name
                         elif parsed.path == "/api/events":
                             query = urllib.parse.parse_qs(parsed.query)
                             try:
@@ -934,7 +986,10 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                 self._error(503, "Dashboard indisponivel")
 
         def _error(self, status: int, message: str):
-            body = json.dumps({"error": message}).encode("utf-8")
+            self._json(status, {"error": message})
+
+        def _json(self, status: int, payload: dict):
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -1004,15 +1059,14 @@ def main() -> int:
         finally:
             conn.close()
     push = None
-    topic = config_value("RADAR_NTFY_TOPIC")
-    if topic:
-        try:
-            push = PushNotifications(db_path, topic)
-            push.start()
-            logging.info("Notificacoes push iniciadas")
-        except (ValueError, sqlite3.Error, OSError):
-            push = None
-            logging.exception("Falha ao iniciar notificacoes push")
+    push_settings = PushSettings(db_path, config_value)
+    try:
+        push = PushNotifications(db_path, settings=push_settings)
+        push.start()
+        logging.info("Notificacoes push iniciadas")
+    except (ValueError, sqlite3.Error, OSError):
+        push = None
+        logging.exception("Falha ao iniciar notificacoes push")
     signal.signal(signal.SIGINT, stop_signal)
     signal.signal(signal.SIGTERM, stop_signal)
     server = None
@@ -1024,7 +1078,7 @@ def main() -> int:
         try:
             server = ThreadingHTTPServer(
                 ("127.0.0.1", args.dashboard_port),
-                dashboard_handler(db_path, args.interval, args.display_timezone, sound),
+                dashboard_handler(db_path, args.interval, args.display_timezone, sound, push_settings),
             )
             threading.Thread(target=server.serve_forever, daemon=True).start()
             print(f"Dashboard: http://127.0.0.1:{args.dashboard_port}", flush=True)

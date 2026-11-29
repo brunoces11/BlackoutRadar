@@ -15,8 +15,13 @@
     .header-brand { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; min-width: 0; }
     .header-updated { color: #a2acb8; font-size: .75rem; font-weight: 400; line-height: 1.4; font-variant-numeric: tabular-nums; }
     @media (max-width: 740px) { header { flex-wrap: wrap; gap: 8px 12px; } }
-    .brand { font-size: 1.2rem; font-weight: 750; letter-spacing: .02em; }
+    .brand { display: flex; align-items: center; gap: 8px; font-size: 1.2rem; font-weight: 750; letter-spacing: .02em; }
     .brand span { color: #41d8cc; }
+    .brand-mark { display: block; width: 39.675px; height: 39.675px; min-height: 0; margin: 0; flex-shrink: 0; }
+    .brand-orbit { transform-box: view-box; transform-origin: 50% 50%;
+      animation: brand-service-spin 2.4s linear infinite; animation-play-state: paused; }
+    .brand-mark[data-service-state="online"] .brand-orbit { animation-play-state: running; }
+    @keyframes brand-service-spin { to { transform: rotate(1turn); } }
     .badge { border: 1px solid #244050; background: #102334; border-radius: 999px;
       padding: 6px 12px; font-size: .82rem; color: #a7cbd3; white-space: nowrap; }
     .badge.warn { border-color: #755531; background: #302414; color: #f7ca8a; }
@@ -105,6 +110,7 @@
     @media (max-width: 1100px) { .os-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
     @media (max-width: 740px) { .os-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
     .chart-panel, .history { padding: 22px 24px; margin-top: 14px; }
+    .chart-panel { padding: 16.5px 18px; }
     #chart { user-select: none; touch-action: none; }
     #chart[data-dragging="pan"] { cursor: grabbing; }
     h1, h2 { margin: 0; }
@@ -188,6 +194,41 @@
     .card-help-popup[data-pinned="true"] { pointer-events: auto; }
     .card-help-popup strong { display: block; color: #e8eef6; font-size: .85rem; margin-bottom: 5px; }
     .card-help-popup p { margin: 0; }
+    .country-section { margin-top: 14px; padding: 6px 18px; }
+    .country-section .table-wrap { margin-top: 0; }
+    .country-table { line-height: 1.15; }
+    .country-table th, .country-table td { padding: 2px 12px; font-variant-numeric: tabular-nums; vertical-align: middle; }
+    .country-table th { padding-top: 4px; padding-bottom: 4px; }
+    .country-table th:first-child, .country-table td:first-child { padding-left: 0; }
+    .country-table th:last-child, .country-table td:last-child { padding-right: 0; }
+    .country-table th:nth-child(n+2):nth-child(-n+4), .country-table td:nth-child(n+2):nth-child(-n+4) { text-align: right; }
+    .country-table th:first-child { white-space: normal; min-width: 240px; }
+    .country-table h2 { display: inline; color: #e8eef6; }
+    .country-table tbody tr:hover { background: #17283a; }
+    .country-rank { display: inline-block; min-width: 24px; color: #849aaf; font-size: .78rem; }
+    .country-code { color: #8299ad; font-size: .72rem; margin-left: 7px; }
+    .country-variation-normal { color: #a5b6c4; font-weight: 650; }
+    .country-variation-relevant { color: #ffdd57; font-weight: 650; }
+    .country-variation-critical { color: #ff7676; font-weight: 650; }
+    .country-neutral { color: #a5b6c4; }
+    .country-status { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+    .country-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex-shrink: 0; background: #8294a4; }
+    .country-dot.normal { background: #68e49b; }
+    .country-dot.relevant { background: #ffdd57; }
+    .country-dot.critical { background: #ff7676; }
+    .country-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px; }
+    .country-footer > button { padding: 4px 9px; line-height: 1.3; }
+    .country-legend { display: flex; flex-wrap: wrap; gap: 5px 14px; font-size: .77rem; color: #a9bdcc; }
+    .country-legend span { white-space: nowrap; }
+    .country-meta { margin: 4px 0 0; font-size: .77rem; line-height: 1.3; color: #93aabd; }
+    .chart-panel #chart { min-height: 0; margin: 10px 0 3px; }
+    .chart-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+    .chart-footer { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; min-width: 0; }
+    .chart-panel .legend { display: inline-flex; flex: none; gap: 12px; font-size: .76rem; }
+    .chart-panel .legend i { width: 8px; height: 8px; margin-right: 4px; }
+    .chart-panel #average { font-size: .76rem; }
+    .chart-panel .footnote { margin: 0; font-size: .72rem; line-height: 1.25; overflow-wrap: anywhere; }
+    @media (max-width: 740px) { .country-section { padding: 6px 14px; } .chart-panel { padding: 13.5px 12px; } }
     @media (max-width: 800px) {
       .continental-section { padding: 12px 14px; }
       .continental-section > .section-head { flex-direction: row; align-items: center; }
@@ -200,7 +241,7 @@
 </head>
 <body>
 <div class="shell">
-  <header><div class="header-brand"><div class="brand">◉ <span>INTERNET</span> RADAR</div><time class="header-updated" id="header-updated" title="Data e hora do último ciclo de coleta registrado no sistema">Última atualização: aguardando coleta</time></div><span class="badge" id="health">Carregando…</span></header>
+  <header><div class="header-brand"><div class="brand"><svg class="brand-mark" viewBox="0 0 32 32" role="img" aria-labelledby="brand-service-status" data-service-state="checking" focusable="false" xmlns="http://www.w3.org/2000/svg"><title id="brand-service-status">Verificando serviço…</title><path class="brand-orbit" d="M25.9 6.1C23.45 3.25 19.7 1.37 15.74 1.21C11.78 1.05 7.68 2.64 4.82 5.58C1.97 8.51 0.44 12.72 0.74 16.8C1.04 20.88 3.16 24.74 6.29 27.16C9.43 29.59 13.51 30.55 17.22 29.95C13.46 29.99 9.85 28.46 7.34 25.97C4.82 23.48 3.39 20.07 3.3 16.67C3.21 13.26 4.44 9.88 6.7 7.33C8.96 4.78 12.24 3.09 15.77 2.8C19.3 2.51 23.05 3.65 25.9 6.1Z" fill="#41d8cc"/><path d="M18.5 2.5 8.8 16.8H15L12.8 29.5 24.5 13.8H17.4Z" fill="#ffdb45"/></svg><div>Blackout <span>Radar</span></div></div><time class="header-updated" id="header-updated" title="Data e hora do último ciclo de coleta registrado no sistema">Última atualização: aguardando coleta</time></div><span class="badge" id="health">Carregando…</span></header>
   <div id="error"></div>
   <section class="os-section" aria-label="Monitoramento por sistema operacional">
     <div class="section-head"><h2>Requisições Globais por Sistema Operacional: HTTP/HTTPS<button type="button" class="card-help-button" data-card-help="os" aria-label="Ajuda sobre requisições por sistema operacional" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><span class="muted" id="os-health">Aguardando coleta</span></div>
@@ -245,14 +286,15 @@
   </section>
   <section class="panel chart-panel">
     <div class="section-head"><div><h2>Incidências ao longo do tempo<button type="button" class="card-help-button" data-card-help="incidents" aria-label="Ajuda sobre incidências ao longo do tempo" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><div class="muted">Eixo X: tempo · Eixo Y: quantidade de eventos iniciados</div></div>
-      <div class="switch" aria-label="Período do gráfico">
+      <div class="chart-controls"><div class="legend"><span><i style="background:#41d8cc"></i>Anomalias</span><span><i style="background:#f2af69"></i>Interrupções</span></div><div class="switch" aria-label="Período do gráfico">
         <button data-days="1">24h</button><button data-days="7">7 dias</button>
         <button data-days="30" class="active">30 dias</button><button data-days="90">90 dias</button><button data-days="186">6 meses</button><button data-days="365">1 ano</button>
-      </div></div>
-    <svg id="chart" viewBox="0 0 900 300" role="img" tabindex="0" aria-label="Gráfico temporal de anomalias e interrupções; arraste o gráfico para navegar no tempo, o eixo X para ajustar o tempo e o eixo Y para ajustar de 9 a 50 incidências; expansão automática acima de 50; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
-    <div class="legend"><span><i style="background:#41d8cc"></i>Anomalias</span><span><i style="background:#f2af69"></i>Interrupções</span></div>
-    <div class="muted" id="average" style="margin-top:10px">Média no período: —</div>
-    <p class="footnote">Arraste o eixo Y para ajustar de 9 a 50 incidências, com uma linha por incidência; valores acima de 50 ampliam a escala automaticamente. Contagem por início; zero significa nenhum evento registrado na janela consultada, não ausência comprovada de problemas na internet.</p>
+      </div></div></div>
+    <svg id="chart" viewBox="0 0 900 230" role="img" tabindex="0" aria-label="Gráfico temporal de anomalias e interrupções; arraste o gráfico para navegar no tempo, o eixo X para ajustar o tempo e o eixo Y para ajustar de 9 a 50 incidências; expansão automática acima de 50; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
+    <div class="chart-footer">
+    <div class="muted" id="average">Média no período: —</div>
+    <p class="footnote">Arraste Y: 9 a 50; acima, escala automática. Zero não comprova ausência de problemas.</p>
+    </div>
   </section>
     </div>
   </section>
@@ -283,6 +325,30 @@
       <p class="continental-caption" title="Cada ponto usa a mediana da mesma hora UTC nos 30 dias anteriores. Dados horários; ausências geram lacunas. Selecione a legenda para mostrar ou ocultar continentes. Arraste o gráfico para navegar no histórico disponível de até um ano; arraste o eixo X para ampliar ou compactar o tempo. Duplo clique restaura o período selecionado.">50 = mediana (30d) · arraste: gráfico ↔ tempo · eixo X ↔ zoom</p>
     </div>
   </section>
+  <section class="panel country-section" aria-labelledby="country-heading">
+    <div class="table-wrap">
+      <table class="country-table" aria-describedby="country-health">
+        <thead><tr>
+          <th scope="col"><h2 id="country-heading">Variação de tráfego por país em requisições HTTP<button type="button" class="card-help-button" data-card-help="countries" aria-label="Ajuda sobre variação de tráfego por país" aria-controls="card-help-popup" aria-expanded="false">?</button></h2></th>
+          <th scope="col">Média de referência<button type="button" class="card-help-button" data-card-help="country-reference" aria-label="Ajuda sobre média de referência" aria-controls="card-help-popup" aria-expanded="false">?</button></th>
+          <th scope="col">Participação atual<button type="button" class="card-help-button" data-card-help="country-current" aria-label="Ajuda sobre participação atual" aria-controls="card-help-popup" aria-expanded="false">?</button></th>
+          <th scope="col">Variação<button type="button" class="card-help-button" data-card-help="country-variation" aria-label="Ajuda sobre variação" aria-controls="card-help-popup" aria-expanded="false">?</button></th>
+          <th scope="col">Status<button type="button" class="card-help-button" data-card-help="country-status" aria-label="Ajuda sobre status" aria-controls="card-help-popup" aria-expanded="false">?</button></th>
+        </tr></thead>
+        <tbody id="country-rows"><tr><td colspan="5" class="muted">Aguardando coleta de dados da Cloudflare Radar.</td></tr></tbody>
+      </table>
+    </div>
+    <div class="country-footer">
+      <div class="country-legend" aria-label="Legenda da variação e do status">
+        <span class="country-status"><i class="country-dot normal"></i>Normal</span>
+        <span class="country-status"><i class="country-dot relevant"></i>Relevante</span>
+        <span class="country-status"><i class="country-dot critical"></i>Crítico</span>
+        <span class="country-status"><i class="country-dot"></i>Sem dados</span>
+      </div>
+      <button id="country-expand" type="button" aria-expanded="false" aria-controls="country-rows" disabled>Expandir para 30 países ▾</button>
+    </div>
+    <p class="country-meta" id="country-health" role="status">Aguardando coleta</p>
+  </section>
   <section class="panel history"><div class="section-head"><div><h2>Histórico das verificações<button type="button" class="card-help-button" data-card-help="history" aria-label="Ajuda sobre histórico das verificações" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><div class="muted">Últimos 20 ciclos gravados no SQLite</div></div>
     <span class="muted" id="source-update">Fonte atualizada: —</span></div>
     <div class="table-wrap"><table><thead><tr><th>Coleta</th><th>Estado</th><th>Consultas API</th><th>Regiões</th><th>Erros</th></tr></thead><tbody id="run-rows"></tbody></table></div>
@@ -290,6 +356,7 @@
   <div class="meta"><span>Cloudflare Radar · Tráfego observado na rede Cloudflare; não representa toda a internet.</span><span id="updated">—</span></div>
 </div>
 <script src="/continental_charts.js"></script>
+<script src="/country_traffic.js"></script>
 <script src="/event_details.js"></script>
 <script>
   const $ = id => document.getElementById(id);
@@ -320,7 +387,7 @@
   }
   function drawChart(data) {
     $('chart').replaceChildren();
-    const left=48, right=16, top=18, bottom=38, width=900-left-right, height=300-top-bottom;
+    const left=48, right=16, top=18, bottom=38, width=900-left-right, height=230-top-bottom;
     const start=Math.max(0,Math.floor(timelineView.start)), end=Math.min(data.labels.length-1,Math.ceil(timelineView.end));
     const maxValue=Math.max(1, ...data.anomalies.slice(start,end+1), ...data.outages.slice(start,end+1));
     const ceiling=Math.max(9,maxValue>50?Math.ceil(maxValue):timelineY??Math.ceil(maxValue));
@@ -335,7 +402,7 @@
     }
     const labelStep=Math.max(1,Math.ceil((timelineView.end-timelineView.start)/7));
     for (let i=Math.ceil(timelineView.start); i<=Math.floor(timelineView.end); i+=labelStep) svg('text',
-      {x:x(i),y:294,'text-anchor':'middle',fill:'#90a9b8','font-size':11},data.labels[i]);
+      {x:x(i),y:224,'text-anchor':'middle',fill:'#90a9b8','font-size':11},data.labels[i]);
     const defs=svg('defs',{}), clip=document.createElementNS(NS,'clipPath');
     clip.setAttribute('id','incidence-clip');
     const clipRect=document.createElementNS(NS,'rect');
@@ -405,7 +472,7 @@
     return matrix ? new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse()) : null;
   }
   function bindTimeline() {
-    const root=$('chart'), left=48, right=884, top=18, bottom=262, width=right-left;
+    const root=$('chart'), left=48, right=884, top=18, bottom=192, width=right-left;
     root.onpointerdown=event=>{
       if (!timelineHistory || timelineDrag || event.button!==0) return;
       const pos=timelinePosition(event);
@@ -689,16 +756,59 @@
     $('error').style.display='block';
   } else {
     ContinentalCharts.init();
+    if (typeof CountryTraffic !== 'undefined') CountryTraffic.init();
+    else $('country-health').textContent='Reinicie o monitor Python para ativar a coleta por país.';
     bindTimeline();
     EventDetails.init(() => timezone);
     load(); setInterval(load,60000); setInterval(refreshAlerts,5000);
   }
+</script>
+<script>
+  (() => {
+    const SERVICE_PING_INTERVAL = 30000;
+    const SERVICE_PING_TIMEOUT = 8000;
+    const mark = document.querySelector('.brand-mark');
+    const label = document.getElementById('brand-service-status');
+    let inFlight = false;
+    function setServiceState(online, description) {
+      mark.dataset.serviceState = online ? 'online' : 'offline';
+      label.textContent = description;
+    }
+    async function pingService() {
+      if (inFlight) return;
+      inFlight = true;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), SERVICE_PING_TIMEOUT);
+      try {
+        const response = await fetch('/api/status', {cache: 'no-store', signal: controller.signal});
+        setServiceState(response.status === 200, response.status === 200
+          ? 'Serviço operacional (HTTP 200)' : `Serviço indisponível (HTTP ${response.status})`);
+      } catch (_) {
+        setServiceState(false, controller.signal.aborted
+          ? 'Serviço indisponível (tempo de resposta excedido)' : 'Serviço indisponível (sem conexão)');
+      } finally {
+        clearTimeout(timeout);
+        inFlight = false;
+      }
+    }
+    if (location.protocol === 'file:') {
+      setServiceState(false, 'Serviço indisponível (painel aberto como arquivo)');
+      return;
+    }
+    pingService();
+    setInterval(pingService, SERVICE_PING_INTERVAL);
+  })();
 </script>
 <script src="/target-mode/target-mode.js"></script>
 <div id="card-help-popup" class="card-help-popup" role="tooltip" hidden><strong></strong><p></p></div>
 <script>
   (() => {
     const help = {
+      'country-reference': ['Média de referência', 'Participação percentual do país no total mundial de requisições HTTP/HTTPS observadas pela Cloudflare durante o período histórico de aproximadamente 90 dias. É a proporção do total acumulado, não uma média aritmética de percentuais horários. Define o ranking dos 30 maiores países e não é a mediana individual usada para calcular a variação.'],
+      'country-current': ['Participação atual', 'Percentual das requisições HTTP/HTTPS mundiais observadas pela Cloudflare que pertence ao país na última hora completa disponível. Uma participação menor pode resultar do aumento do tráfego em outros países, mesmo que o tráfego do país em questão permaneça estável.'],
+      'country-variation': ['Variação individual do tráfego', 'Compara o volume atual de requisições do próprio país com a mediana de horários e dias da semana equivalentes nos 90 dias anteriores. Fórmula: (tráfego atual − mediana histórica) ÷ mediana histórica × 100. Não utiliza a diferença entre as participações globais. ▲ indica aumento, ▼ queda e ▸ estabilidade. A cor indica criticidade, não a direção do movimento.'],
+      'country-status': ['Status e níveis de criticidade', 'Normal (cinza na variação): tráfego dentro do limite histórico de queda, incluindo aumentos. Relevante (amarelo): queda superior ao percentil 99 das quedas históricas individuais, com limite mínimo de 5%. Crítico (vermelho): queda igual ou superior ao limite relevante multiplicado por 1,20, limitado a 100%. Sem dados: não há medição válida ou atualizada.'],
+      countries: ['Variação de tráfego por país (HTTP/HTTPS)', 'Cobertura das requisições HTTP/HTTPS observadas pela Cloudflare (não bytes nem toda a internet). Média de referência: participação no total mundial dos 90 dias anteriores; esse valor define o ranking dos 30 maiores países. Participação atual: fatia mundial da última hora completa publicada. Variação: diferença percentual entre o tráfego individual nessa hora e a mediana das horas do mesmo dia da semana nos 90 dias anteriores, calculada em uma escala comum. Não é a diferença entre as duas participações. Normal: abaixo do limite de queda histórico; Relevante: queda acima do percentil 99 das quedas históricas (mínimo de 5%); Crítico: queda 20% superior ao limite relevante, limitada a 100%. Triângulos indicam aumento, queda ou estabilidade. A cor da variação segue o nível de criticidade: cinza para normal, amarelo para relevante e vermelho para crítico. Aumentos não geram alerta de queda. Coleta a cada 15 minutos, dados horários, em lotes de até 15 países. Traços e pontos cinza indicam dados não publicados ou indisponíveis.'],
       netflows: ['NetFlows: volume relativo de dados', 'Mede o volume de bytes transferidos na rede Cloudflare, incluindo seus diferentes serviços. Cada linha representa um continente. A escala de 0 a 100 compara a hora medida à mediana da mesma hora UTC dos 30 dias anteriores: 50 é o padrão, abaixo de 50 indica queda e acima indica aumento. Não representa uma porcentagem do tráfego mundial. Lacunas indicam dados indisponíveis.'],
       http: ['HTTP/HTTPS: requisições classificadas', 'Mede o volume de requisições web classificadas pela Cloudflare como provavelmente humanas, excluindo as automatizadas. Cada continente é comparado à mediana da mesma hora UTC dos 30 dias anteriores. 50 significa atividade habitual, valores inferiores indicam redução e superiores indicam aumento. A escala é um índice relativo, não uma contagem de pessoas nem o total de requisições.'],
       os: ['Monitoramento por sistema operacional', 'Windows, macOS, Linux, iOS e Android: volume global de requisições web classificadas como humanas. Cada indicador compara a última hora completa à mediana da mesma hora e dia da semana nas quatro semanas anteriores. 50 é a referência normal; abaixo ou acima indica redução ou aumento. Atenção, intermediário e altíssimo seguem os limites de queda históricos de cada sistema. Os contadores exibem episódios registrados e pendências.'],

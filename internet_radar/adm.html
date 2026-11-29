@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Internet Radar | Administração</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; background: #09111d; color: #e8eef6; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; }
+    .shell { max-width: 1120px; margin: auto; padding: 28px 24px 56px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
+    .brand { font-size: 1.2rem; font-weight: 750; letter-spacing: .02em; }
+    .brand span, a { color: #41d8cc; }
+    a { text-decoration: none; } a:hover { text-decoration: underline; }
+    .eyebrow { color: #88a5b6; text-transform: uppercase; letter-spacing: .12em; font-size: .73rem; font-weight: 700; }
+    h1 { margin: 5px 0 4px; font-size: 1.65rem; } h2 { font-size: 1.15rem; margin: 0 0 4px; }
+    .muted { color: #92aabc; } p { margin: 0 0 16px; }
+    .panel { max-width: 740px; padding: 24px; margin-top: 24px; background: #101d2c; border: 1px solid #26384a; border-radius: 16px; }
+    fieldset { border: 0; padding: 0; margin: 20px 0 16px; min-width: 0; }
+    legend { font-weight: 600; padding-bottom: 10px; }
+    .providers { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+    .option { display: flex; align-items: flex-start; gap: 10px; padding: 14px; border: 1px solid #31475b; border-radius: 10px; cursor: pointer; }
+    .option:has(input:checked) { border-color: #41d8cc; background: #122c34; }
+    input { margin-top: 5px; accent-color: #41d8cc; }
+    .option strong, .option small { display: block; } .option small { color: #a7bdcc; font-size: .8rem; }
+    .status { font-size: .78rem; margin-top: 8px; color: #f7ca8a; }
+    .status.ready { color: #68e49b; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    button { font: inherit; font-weight: 600; border: 1px solid #365169; background: #192a3a; color: #e8eef6; padding: 9px 14px; border-radius: 8px; cursor: pointer; }
+    button.primary { background: #41d8cc; color: #09201f; border-color: #41d8cc; }
+    button:disabled { opacity: .5; cursor: default; }
+    #feedback { min-height: 24px; margin: 12px 0 0; font-size: .88rem; color: #68e49b; }
+    #feedback.error { color: #ff9090; }
+    .setup { margin-top: 18px; border-top: 1px solid #26384a; padding-top: 16px; color: #a7bdcc; font-size: .88rem; }
+    .setup summary { cursor: pointer; color: #e8eef6; font-weight: 600; }
+    .setup ol { padding-left: 20px; } .setup li { margin-bottom: 7px; }
+    code { overflow-wrap: anywhere; color: #c4dfe9; }
+    @media (max-width: 560px) { .providers { grid-template-columns: 1fr; } .shell { padding: 20px 16px; } .panel { padding: 18px; } }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header><div class="brand"><span>INTERNET</span> RADAR</div><a href="/">Voltar ao painel</a></header>
+    <div class="eyebrow">Configurações do sistema</div>
+    <h1>Administração</h1>
+    <p class="muted">Gerencie as preferências do Internet Radar.</p>
+    <section class="panel" aria-labelledby="push-title">
+      <div class="eyebrow">Alertas</div>
+      <h2 id="push-title">Notificações push</h2>
+      <p class="muted">Escolha o provedor que entregará os novos alertas de outages e anomalias.</p>
+      <form id="settings-form">
+        <fieldset id="options" disabled>
+          <legend>Provedor de notificações</legend>
+          <div class="providers">
+            <label class="option"><input type="radio" name="provider" value="ntfy"><span><strong>ntfy</strong><small>Provedor atual do projeto</small><span class="status" id="status-ntfy">Verificando...</span></span></label>
+            <label class="option"><input type="radio" name="provider" value="pushover"><span><strong>Pushover</strong><small>Android, iPhone, iPad e desktop</small><span class="status" id="status-pushover">Verificando...</span></span></label>
+          </div>
+        </fieldset>
+        <p class="muted" id="active">Carregando configuração...</p>
+        <div class="actions"><button class="primary" id="save" type="submit" disabled>Salvar provedor</button><button type="button" id="test" disabled>Enviar notificação de teste</button><button type="button" id="refresh">Atualizar status</button></div>
+        <p id="feedback" role="status" aria-live="polite"></p>
+      </form>
+      <details class="setup">
+        <summary>Como configurar o Pushover</summary>
+        <ol>
+          <li>Crie uma conta em <a href="https://pushover.net/login" target="_blank" rel="noopener noreferrer">Pushover</a>, instale o aplicativo no dispositivo e faça login.</li>
+          <li>Copie sua User Key no painel da conta.</li>
+          <li><a href="https://pushover.net/apps/build" target="_blank" rel="noopener noreferrer">Registre uma aplicação</a> chamada Internet Radar e copie o API Token/Key.</li>
+          <li>Preencha <code>RADAR_PUSHOVER_APP_TOKEN</code> e <code>RADAR_PUSHOVER_USER_KEY</code> no arquivo <code>.env</code> da raiz do projeto.</li>
+          <li>Atualize o status, selecione Pushover, salve e envie uma notificação de teste.</li>
+        </ol>
+        <a href="https://pushover.net/api" target="_blank" rel="noopener noreferrer">Documentação oficial da API</a>
+      </details>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const endpoint = '/api/adm/notifications';
+      const form = document.getElementById('settings-form');
+      const options = document.getElementById('options');
+      const save = document.getElementById('save');
+      const test = document.getElementById('test');
+      const refresh = document.getElementById('refresh');
+      const feedback = document.getElementById('feedback');
+      const names = {ntfy: 'ntfy', pushover: 'Pushover'};
+      let state = null, busy = false;
+      const selected = () => form.elements.provider.value;
+      function message(text, error = false) { feedback.textContent = text; feedback.classList.toggle('error', error); }
+      function controls() {
+        options.disabled = busy || !state;
+        save.disabled = busy || !state || selected() === state.provider || !state.providers[selected()]?.configured;
+        test.disabled = busy || !state || selected() !== state.provider || !state.providers[state.provider].configured;
+        refresh.disabled = busy;
+      }
+      function render(next) {
+        state = next;
+        form.elements.provider.value = state.provider;
+        for (const provider of Object.keys(names)) {
+          const label = document.getElementById('status-' + provider);
+          const ready = state.providers[provider].configured;
+          label.textContent = ready ? 'Credenciais configuradas' : 'Configuração pendente no .env';
+          label.classList.toggle('ready', ready);
+        }
+        document.getElementById('active').textContent = 'Provedor ativo: ' + names[state.provider];
+        controls();
+      }
+      async function request(path, method = 'GET', payload) {
+        const response = await fetch(path, {method, cache: 'no-store', headers: {'X-Requested-With': 'internet-radar', 'Content-Type': 'application/json'}, ...(payload ? {body: JSON.stringify(payload)} : {})});
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Falha na requisição.');
+        return data;
+      }
+      async function run(action) {
+        if (busy) return;
+        busy = true; controls(); message('');
+        try { await action(); } catch (error) { message(error.message, true); }
+        finally { busy = false; controls(); }
+      }
+      form.addEventListener('change', () => { message(''); controls(); });
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        run(async () => { render(await request(endpoint, 'POST', {provider: selected()})); message('Provedor salvo com sucesso.'); });
+      });
+      test.addEventListener('click', () => run(async () => {
+        const result = await request(endpoint + '/test', 'POST');
+        message('Notificação de teste aceita por ' + names[result.provider] + '. Confira seu dispositivo.');
+      }));
+      const load = () => run(async () => render(await request(endpoint)));
+      refresh.addEventListener('click', load);
+      load();
+    })();
+  </script>
+</body>
+</html>
