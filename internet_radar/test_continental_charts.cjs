@@ -1,9 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {curve, seriesPath, y, periodLabel, zoomWindow, init} = require('./continental_charts.js');
+const {curve, seriesPath, y, periodLabel, zoomWindow, panWindow, init} = require('./continental_charts.js');
 
-test('compact symmetric scale expands the center and preserves the endpoints', () => {
-  assert.ok(Math.abs((y(40) - y(60)) / (y(0) - y(100)) - .4815) < .001);
+test('linear scale gives all intervals equal proportional height and preserves the endpoints', () => {
+  assert.ok(Math.abs((y(40) - y(60)) / (y(0) - y(100)) - .2) < 1e-10);
   assert.equal(y(100), 12);
   assert.equal(y(0), 134);
   assert.equal(y(50), 73);
@@ -11,7 +11,10 @@ test('compact symmetric scale expands the center and preserves the endpoints', (
     assert.ok(Math.abs(y(value) + y(100 - value) - 2 * y(50)) < 1e-10);
     if (value) assert.ok(y(value) < y(value - 1));
   }
-  assert.ok(y(50) - y(55) > y(90) - y(95));
+  assert.ok(Math.abs((y(50) - y(55)) - (y(90) - y(95))) < 1e-10);
+  for (let value = 0; value < 100; value += 25) {
+    assert.ok(Math.abs(y(value) - y(value + 25) - (y(0) - y(100)) / 4) < 1e-10);
+  }
 });
 
 test('dropdown periods all have labels and the one-hour path uses two real points', () => {
@@ -78,13 +81,31 @@ test('time zoom stays inside the selected history and never invents sub-hour sam
   assert.deepEqual(zoomWindow({start: 0, end: 1}, 150, .5, 2), {start: 0, end: 1});
 });
 
-test('axis dragging and keyboard zoom synchronize both charts without hover panels', async t => {
+test('time panning moves with the drag direction and preserves the visible duration', () => {
+  const view = {start: 100, end: 124};
+  assert.deepEqual(panWindow(view, 466, 217), {start: 76, end: 100});
+  assert.deepEqual(panWindow(view, -466, 217), {start: 124, end: 148});
+  assert.deepEqual(view, {start: 100, end: 124});
+  for (const count of [1, 2, 25, 721, 2161]) {
+    const span = Math.min(24, count - 1), initial = {start: count - 1 - span, end: count - 1};
+    for (const delta of [-100000, -100, 0, 100, 100000]) {
+      const shifted = panWindow(initial, delta, count);
+      assert.ok(shifted.start >= 0 && shifted.end <= count - 1 + 1e-9);
+      assert.ok(Math.abs(shifted.end - shifted.start - span) < 1e-9);
+    }
+    const full = {start: 0, end: count - 1};
+    assert.deepEqual(panWindow(full, 1000, count), full);
+  }
+});
+
+test('plot panning and axis zoom synchronize both charts without hover panels', async t => {
   class Element {
     constructor(tag) {
       this.tag = tag; this.children = []; this.attrs = {}; this.capture = null;
       this.style = {setProperty() {}};
     }
     setAttribute(key, value) { this.attrs[key] = String(value); }
+    removeAttribute(key) { delete this.attrs[key]; }
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes; }
     getBoundingClientRect() { return {left: 0, top: 0, width: 520, height: 160}; }
@@ -105,33 +126,70 @@ test('axis dragging and keyboard zoom synchronize both charts without hover pane
     if (originalDocument === undefined) delete global.document;
     else global.document = originalDocument;
   });
+  let latest = Date.UTC(2026, 10, 27, 23);
   const data = hours => ({hours, timezone: 'UTC',
-    times: Array.from({length: hours + 1}, (_, i) => new Date(Date.UTC(2026, 10, 27, i)).toISOString()),
+    times: Array.from({length: hours + 1}, (_, i) => new Date(latest - (hours - i) * 3600000).toISOString()),
     sources: Object.fromEntries(['netflows', 'http'].map(source => [source, {ready: 6,
       series: ['NA', 'SA', 'EU', 'AF', 'AS', 'OC'].map(code => ({code, label: code, color: '#29dcff',
         points: Array.from({length: hours + 1}, (_, i) => i === 3 ? null : [45 + i % 10, i])}))}]))
   });
-  t.mock.method(global, 'fetch', async url => ({ok: true, json: async () => data(Number(url.split('=')[1]))}));
+  const requests = [];
+  t.mock.method(global, 'fetch', async url => {
+    requests.push(url);
+    return {ok: true, json: async () => data(Number(url.split('=')[1]))};
+  });
   let refresh;
   t.mock.method(global, 'setInterval', callback => { refresh = callback; return 0; });
   const loaded = () => new Promise(resolve => setImmediate(resolve));
   const roots = [ids['netflows-chart'], ids['http-chart']];
   const lines = root => root.children.find(child => child.attrs['clip-path']).children[0];
   const transform = root => lines(root).attrs.transform;
+  const matrix = root => transform(root).slice(7, -1).split(' ').map(Number);
+  const tickLabels = root => root.children.find(child => child.attrs['pointer-events'] === 'none').children.map(tick => tick.textContent);
   const pointer = (clientX, clientY = 150) => ({clientX, clientY, button: 0, pointerId: 7, preventDefault() {}});
   init(); await loaded();
   const full = transform(roots[0]), originalPath = lines(roots[0]).children[0].attrs.d;
+  assert.deepEqual(requests, ['/api/continents?hours=2160']);
+  assert.equal(matrix(roots[0])[0], 90); // A 24-hour view has older history available immediately.
+  for (const root of roots) {
+    const labels = root.children.filter(child => child.tag === 'text');
+    assert.deepEqual(labels.map(child => child.textContent), ['0', '25', '50', '75', '100']);
+    assert.deepEqual(labels.map(child => Number(child.attrs.y)), [138, 107.5, 77, 46.5, 16]);
+  }
 
-  // Hovering, or dragging the plot itself, cannot activate inspection or zoom.
+  // Hovering cannot activate inspection, panning, or zoom.
   roots[0].onpointermove(pointer(260, 70));
-  roots[0].onpointerdown(pointer(260, 70));
-  roots[0].onpointermove(pointer(410));
   assert.equal(transform(roots[0]), full);
+  const initial = matrix(roots[0]);
+  roots[0].onpointerdown(pointer(260, 70));
+  assert.equal(roots[0].attrs['data-dragging'], 'pan');
+  roots[0].onpointermove(pointer(410, 70));
+  assert.equal(matrix(roots[0])[0], initial[0]);
+  assert.ok(Math.abs(matrix(roots[0])[4] - initial[4] - 150) < 1e-8);
+  assert.equal(transform(roots[0]), transform(roots[1]));
+  assert.equal(lines(roots[0]).children[0].attrs.d, originalPath);
+  roots[0].onpointerup(pointer(410, 70));
+  assert.equal(roots[0].capture, null);
+  assert.equal(roots[0].attrs['data-dragging'], undefined);
+  roots[1].onpointerdown(pointer(410, 70));
+  roots[1].onpointermove(pointer(260, 70));
+  roots[1].onpointerup(pointer(260, 70));
+  roots.forEach(root => assert.equal(transform(root), full));
+
+  // Dragging cannot move past either end of the published history.
+  roots[0].onpointerdown(pointer(260, 70));
+  roots[0].onpointermove(pointer(100000, 300));
+  assert.equal(matrix(roots[0])[0], initial[0]);
+  assert.ok(Math.abs(matrix(roots[0])[4] - 42 * (1 - initial[0])) < 1e-8);
+  roots[0].onpointermove(pointer(-100000, -300));
+  roots[0].onpointercancel(pointer(-100000, -300));
+  roots.forEach(root => assert.equal(transform(root), full));
   assert.equal(roots[0].capture, null);
 
   for (const root of roots) {
     root.onpointerdown(pointer(260));
     assert.equal(root.capture, 7);
+    assert.equal(root.attrs['data-dragging'], 'zoom');
     root.onpointermove(pointer(410));
     assert.notEqual(transform(root), full);
     assert.equal(transform(roots[0]), transform(roots[1]));
@@ -152,14 +210,39 @@ test('axis dragging and keyboard zoom synchronize both charts without hover pane
   roots.forEach(root => { assert.equal(lines(root).children.length, 5); assert.equal(transform(root), zoomed); });
   await refresh();
   roots.forEach(root => assert.equal(transform(root), zoomed));
+  const historicalLabels = tickLabels(roots[0]);
+  latest += 3600000;
+  await refresh();
+  roots.forEach(root => assert.deepEqual(tickLabels(root), historicalLabels));
+
+  roots[1].onkeydown({key: 'ArrowLeft', preventDefault() {}});
+  const moved = matrix(roots[0]);
+  assert.equal(transform(roots[0]), transform(roots[1]));
+  roots[0].onkeydown({key: 'ArrowRight', preventDefault() {}});
+  assert.equal(matrix(roots[0])[0], moved[0]);
+  assert.notEqual(matrix(roots[0])[4], moved[4]);
   roots[0].onkeydown({key: 'Home', preventDefault() {}});
   roots.forEach(root => assert.equal(transform(root), full));
+  const liveLabels = tickLabels(roots[0]);
+  latest += 3600000;
+  await refresh();
+  roots.forEach(root => assert.notDeepEqual(tickLabels(root), liveLabels));
+
+  roots[0].onpointerdown(pointer(260, 70));
+  await refresh();
+  assert.equal(roots[0].capture, null);
+  assert.equal(roots[0].attrs['data-dragging'], undefined);
 
   ids['continental-period'].value = '1'; ids['continental-period'].onchange(); await loaded();
+  assert.equal(matrix(roots[0])[0], 2160);
   roots[0].onpointerdown(pointer(260)); roots[0].onpointermove(pointer(500)); roots[0].onpointercancel(pointer(500));
   roots.forEach(root => {
-    assert.equal(transform(root), full);
-    assert.equal((lines(root).children[0].attrs.d.match(/C/g) || []).length, 1);
+    assert.equal(matrix(root)[0], 2160);
+    assert.equal(lines(root).children[0].attrs.d, originalPath);
   });
   assert.equal(roots[0].capture, null);
+
+  ids['continental-period'].value = '2160'; ids['continental-period'].onchange(); await loaded();
+  roots[0].onpointerdown(pointer(260, 70)); roots[0].onpointermove(pointer(500, 70)); roots[0].onpointerup(pointer(500, 70));
+  roots.forEach(root => assert.equal(transform(root), 'matrix(1 0 0 1 0 0)'));
 });

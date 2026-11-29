@@ -125,6 +125,9 @@
     .continental-column h3 span { color: #9db2c5; font-size: .79rem; font-weight: 400; }
     .continental-column svg { margin: 4px 0 2px; min-height: 0; width: 100%; height: auto; overflow: visible; }
     .continental-axis-handle { cursor: ew-resize; touch-action: none; }
+    .continental-plot-handle { cursor: grab; touch-action: none; }
+    .continental-column svg[data-dragging="pan"],
+    .continental-column svg[data-dragging="pan"] .continental-plot-handle { cursor: grabbing; }
     .continental-column svg { user-select: none; }
     .continental-column svg:focus-visible, .continental-period:focus-visible { outline: 2px solid #29dcff; outline-offset: 3px; }
     .continental-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -180,17 +183,17 @@
     <div class="continental-grid">
       <div class="continental-column">
         <h3 title="Tráfego total observado na rede Cloudflare">NetFlows <span>(volume relativo de dados)</span><button type="button" class="card-help-button" data-card-help="netflows" aria-label="Ajuda sobre volume relativo de dados" aria-controls="card-help-popup" aria-expanded="false" title="">?</button></h3>
-        <svg id="netflows-chart" viewBox="0 0 520 160" role="img" tabindex="0" aria-label="Volume relativo de dados por continente; arraste o eixo X para ampliar ou compactar o tempo; duplo clique restaura; teclado: mais, menos e Home"></svg>
+        <svg id="netflows-chart" viewBox="0 0 520 160" role="img" tabindex="0" aria-label="Volume relativo de dados por continente; arraste o gráfico para navegar no tempo e o eixo X para ampliar ou compactar; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
       </div>
       <div class="continental-column">
         <h3 title="Requisições HTTP/HTTPS classificadas como provavelmente humanas pela Cloudflare">HTTP/HTTPS <span>(requisições classificadas)</span><button type="button" class="card-help-button" data-card-help="http" aria-label="Ajuda sobre requisições classificadas" aria-controls="card-help-popup" aria-expanded="false" title="">?</button></h3>
-        <svg id="http-chart" viewBox="0 0 520 160" role="img" tabindex="0" aria-label="Requisições por continente; arraste o eixo X para ampliar ou compactar o tempo; duplo clique restaura; teclado: mais, menos e Home"></svg>
+        <svg id="http-chart" viewBox="0 0 520 160" role="img" tabindex="0" aria-label="Requisições por continente; arraste o gráfico para navegar no tempo e o eixo X para ampliar ou compactar; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
       </div>
     </div>
     <div class="continental-meta">
       <div class="continental-legend" id="continent-legend" aria-label="Mostrar ou ocultar continentes"></div>
       <span class="continental-health" id="continents-health">Aguardando coleta</span>
-      <p class="continental-caption" title="Cada ponto usa a mediana da mesma hora UTC nos 30 dias anteriores. Dados horários; ausências geram lacunas. Selecione a legenda para mostrar ou ocultar continentes. Arraste o eixo X: direita amplia, esquerda compacta, dentro do período selecionado. Duplo clique restaura.">50 = mediana (30d) · foco 40–60 · arraste o eixo X ↔</p>
+      <p class="continental-caption" title="Cada ponto usa a mediana da mesma hora UTC nos 30 dias anteriores. Dados horários; ausências geram lacunas. Selecione a legenda para mostrar ou ocultar continentes. Arraste o gráfico para navegar no histórico disponível de até três meses; arraste o eixo X para ampliar ou compactar o tempo. Duplo clique restaura o período selecionado.">50 = mediana (30d) · arraste: gráfico ↔ tempo · eixo X ↔ zoom</p>
     </div>
   </section>
   <section class="os-section" aria-label="Monitoramento por sistema operacional">

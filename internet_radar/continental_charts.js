@@ -8,8 +8,8 @@
   const W = 520, H = 160, L = 42, R = 12, T = 12, B = 26;
   const x = (i, count, view = {start: 0, end: count - 1}) =>
     L + (i - view.start) * (W - L - R) / Math.max(1, view.end - view.start);
-  // Symmetric logarithmic-like projection around 50; measured values stay intact.
-  const y = value => T + (1 - Math.asinh((value - 50) / 5) / Math.asinh(10)) * (H - T - B) / 2;
+  // Uniform linear projection from 0 to 100; 50 remains the historical reference.
+  const y = value => T + (1 - value / 100) * (H - T - B);
   const periodLabel = hours => ({1: '1 hora', 4: '4 horas', 8: '8 horas', 12: '12 horas',
     24: '1 dia', 168: '1 semana', 720: '1 mês', 2160: '3 meses'})[hours];
 
@@ -21,6 +21,14 @@
     const span = Math.max(1, Math.min(max, (view.end - view.start) * Math.exp(-delta / 150)));
     const pivot = view.start + (view.end - view.start) * anchor;
     const start = Math.max(0, Math.min(max - span, pivot - span * anchor));
+    return {start, end: start + span};
+  }
+
+  // Move the visible time range without changing its duration or inventing history.
+  function panWindow(view, delta, count) {
+    const max = Math.max(0, count - 1);
+    const span = Math.max(0, Math.min(max, view.end - view.start));
+    const start = Math.max(0, Math.min(max - span, view.start - delta * span / (W - L - R)));
     return {start, end: start + span};
   }
 
@@ -105,8 +113,17 @@
 
     function resetView() {
       if (!payload) return;
-      view = {start: 0, end: payload.times.length - 1};
+      const end = payload.times.length - 1;
+      view = {start: Math.max(0, end - hours), end};
       updateView();
+    }
+
+    function clearDrag() {
+      if (!drag) return;
+      const {root, pointerId} = drag;
+      drag = null;
+      root.removeAttribute('data-dragging');
+      if (root.hasPointerCapture(pointerId)) root.releasePointerCapture(pointerId);
     }
 
     function axisPosition(root, event) {
@@ -117,36 +134,43 @@
 
     function bindAxis(root) {
       root.onpointerdown = event => {
-        if (!payload || event.button !== 0) return;
+        if (!payload || drag || event.button !== 0) return;
         const pos = axisPosition(root, event);
-        if (pos.y < H - B || pos.y > H || pos.x < L || pos.x > W - R) return;
+        if (pos.y < T || pos.y > H || pos.x < L || pos.x > W - R) return;
         event.preventDefault();
         root.focus({preventScroll: true});
-        drag = {root, pointerId: event.pointerId, x: pos.x, view: {...view}, anchor: (pos.x - L) / (W - L - R)};
+        const mode = pos.y >= H - B ? 'zoom' : 'pan';
+        drag = {root, mode, pointerId: event.pointerId, x: pos.x, view: {...view}, anchor: (pos.x - L) / (W - L - R)};
+        root.setAttribute('data-dragging', mode);
         root.setPointerCapture(event.pointerId);
       };
       root.onpointermove = event => {
         if (!drag || drag.root !== root || drag.pointerId !== event.pointerId) return;
         event.preventDefault();
-        view = zoomWindow(drag.view, axisPosition(root, event).x - drag.x, drag.anchor, payload.times.length);
+        const delta = axisPosition(root, event).x - drag.x;
+        view = drag.mode === 'pan' ? panWindow(drag.view, delta, payload.times.length) :
+          zoomWindow(drag.view, delta, drag.anchor, payload.times.length);
         updateView();
       };
       const endDrag = event => {
         if (!drag || drag.root !== root || drag.pointerId !== event.pointerId) return;
-        drag = null;
-        if (root.hasPointerCapture(event.pointerId)) root.releasePointerCapture(event.pointerId);
+        clearDrag();
       };
       root.onpointerup = endDrag;
       root.onpointercancel = endDrag;
       root.onlostpointercapture = endDrag;
       root.ondblclick = event => {
         const pos = axisPosition(root, event);
-        if (pos.y >= H - B && pos.y <= H && pos.x >= L && pos.x <= W - R) resetView();
+        if (pos.y >= T && pos.y <= H && pos.x >= L && pos.x <= W - R) resetView();
       };
       root.onkeydown = event => {
-        if (!payload || !['+', '=', '-', '_', 'Home'].includes(event.key)) return;
+        if (!payload || !['+', '=', '-', '_', 'Home', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
         event.preventDefault();
         if (event.key === 'Home') resetView();
+        else if (event.key.startsWith('Arrow')) {
+          view = panWindow(view, (event.key === 'ArrowLeft' ? 1 : -1) * (W - L - R) / 10, payload.times.length);
+          updateView();
+        }
         else { view = zoomWindow(view, ['+', '='].includes(event.key) ? 60 : -60, .5, payload.times.length); updateView(); }
       };
     }
@@ -156,7 +180,7 @@
       for (const [source, data] of Object.entries(payload.sources)) {
         const root = document.getElementById(`${source}-chart`);
         root.replaceChildren();
-        for (const value of [0, 40, 50, 60, 100]) {
+        for (const value of [0, 25, 50, 75, 100]) {
           root.append(el('line', {x1: L, x2: W - R, y1: y(value), y2: y(value),
             stroke: value === 50 ? '#a8bbc9' : '#293b4e', 'stroke-width': value === 50 ? 1.4 : 1,
             ...(value === 50 ? {'stroke-dasharray': '5 5'} : {})}));
@@ -174,6 +198,8 @@
             'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke'}));
         }
         clipped.append(lines); root.append(clipped);
+        root.append(el('rect', {x: L, y: T, width: W - L - R, height: H - B - T,
+          fill: 'transparent', class: 'continental-plot-handle', 'aria-hidden': 'true'}));
         const ticks = el('g', {'pointer-events': 'none'});
         root.append(ticks, el('rect', {x: L, y: H - B, width: W - L - R, height: B,
           fill: 'transparent', class: 'continental-axis-handle', 'aria-hidden': 'true'}));
@@ -203,7 +229,7 @@
 
     async function load() {
       const id = ++requestId;
-      const requested = hours;
+      const requested = 2160; // Load existing local history; the selector sets the initial visible span.
       document.getElementById('continental-period-note').textContent = 'Carregando…';
       try {
         const response = await fetch(`/api/continents?hours=${requested}`, {cache: 'no-store'});
@@ -212,9 +238,15 @@
         if (id !== requestId) return;
         if (data.hours !== requested) throw new Error('Aguardando atualização do monitor');
         if (!payload || payload.hours !== data.hours || payload.times.length !== data.times.length) {
-          view = {start: 0, end: data.times.length - 1};
+          const end = data.times.length - 1;
+          view = {start: Math.max(0, end - hours), end};
+        } else if (view.end < payload.times.length - 1 - 1e-6) {
+          // Keep a historical view on the same timestamps when a new hourly sample arrives.
+          const step = (Date.parse(data.times.at(-1)) - Date.parse(data.times[0])) / Math.max(1, data.times.length - 1);
+          const shift = step ? (Date.parse(payload.times[0]) - Date.parse(data.times[0])) / step : 0;
+          view = panWindow({start: view.start + shift, end: view.end + shift}, 0, data.times.length);
         }
-        drag = null;
+        clearDrag();
         payload = data;
         render();
         document.getElementById('continental-period-note').textContent = '';
@@ -224,9 +256,13 @@
           `Gráficos sem atualização: ${error.message}${payload ? ` · exibindo ${periodLabel(payload.hours)}` : ''}`;
       }
     }
-    period.onchange = () => { hours = Number(period.value); load(); };
+    period.onchange = () => {
+      hours = Number(period.value);
+      clearDrag();
+      if (payload) resetView(); else load();
+    };
     load();
     setInterval(load, 60000);
   }
-  return {curve, seriesPath, y, periodLabel, zoomWindow, init};
+  return {curve, seriesPath, y, periodLabel, zoomWindow, panWindow, init};
 });
