@@ -20,6 +20,7 @@
     .panel { background: #101d2c; border: 1px solid #26384a; border-radius: 16px; }
     .eyebrow { color: #88a5b6; text-transform: uppercase; letter-spacing: .12em; font-size: .73rem; font-weight: 700; }
     .grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin: 14px 0 22px; }
+    .grid > .section-head { grid-column: 1 / -1; }
     button:disabled { opacity: .5; cursor: default; }
     .metric { padding: 18px 20px; }
     .metric b { display: block; font-size: 1.7rem; margin-top: 4px; }
@@ -218,7 +219,8 @@
       <p id="os-calibration">Aguardando calibração.</p><div id="os-limits"></div>
     </details>
   </section>
-  <section class="grid" aria-label="Indicadores recentes">
+  <section class="grid" aria-labelledby="outages-heading">
+    <div class="section-head"><h2 id="outages-heading">OUTAGES Monitor<button type="button" class="card-help-button" data-card-help="outages" aria-label="Ajuda sobre OUTAGES Monitor" aria-controls="card-help-popup" aria-expanded="false">?</button></h2></div>
     <div class="panel metric"><div class="eyebrow">OUTAGES · 24h</div><b id="new-anomalies">—</b><small>Início registrado pela fonte</small></div>
     <div class="panel metric"><div class="eyebrow">OUTAGES Ativos</div><b id="active-events">—</b><small>Na última consulta à Cloudflare</small></div>
     <div class="panel metric"><div class="eyebrow">Outages · total</div><b id="alerts-total">—</b><small>Desde a ativação</small></div>
@@ -503,6 +505,7 @@
       netflows: ['NetFlows: volume relativo de dados', 'Mede o volume de bytes transferidos na rede Cloudflare, incluindo seus diferentes serviços. Cada linha representa um continente. A escala de 0 a 100 compara a hora medida à mediana da mesma hora UTC dos 30 dias anteriores: 50 é o padrão, abaixo de 50 indica queda e acima indica aumento. Não representa uma porcentagem do tráfego mundial. Lacunas indicam dados indisponíveis.'],
       http: ['HTTP/HTTPS: requisições classificadas', 'Mede o volume de requisições web classificadas pela Cloudflare como provavelmente humanas, excluindo as automatizadas. Cada continente é comparado à mediana da mesma hora UTC dos 30 dias anteriores. 50 significa atividade habitual, valores inferiores indicam redução e superiores indicam aumento. A escala é um índice relativo, não uma contagem de pessoas nem o total de requisições.'],
       os: ['Monitoramento por sistema operacional', 'Windows, macOS, Linux, iOS e Android: volume global de requisições web classificadas como humanas. Cada indicador compara a última hora completa à mediana da mesma hora e dia da semana nas quatro semanas anteriores. 50 é a referência normal; abaixo ou acima indica redução ou aumento. Atenção, intermediário e altíssimo seguem os limites de queda históricos de cada sistema. Os contadores exibem episódios registrados e pendências.'],
+      outages: ['OUTAGES Monitor', 'Reúne anomalias de tráfego e interrupções observadas pela Cloudflare. OUTAGES · 24h conta novas anomalias na janela de 24 horas da referência dos dados. OUTAGES Ativos soma outages e anomalias ativos, sem duplicar anomalias vinculadas a outages ativos. Outages · total conta alertas de outage desde a ativação; Não verificados mostra os pendentes de reconhecimento local. Ver alertas abre os detalhes e o histórico; Verifiquei reconhece as pendências. Não representa todas as interrupções da internet.'],
       incidents: ['Incidências ao longo do tempo', 'Quantidade de eventos distintos registrados pela Cloudflare, agrupados pela data de início. A linha verde representa anomalias de tráfego; a laranja, interrupções (outages). O eixo X mostra horas ou dias, e o Y, a quantidade de ocorrências. A média resume o período selecionado. Zero significa ausência de registros nesse intervalo, não ausência comprovada de problemas.'],
       history: ['Histórico das verificações', 'Exibe os últimos 20 ciclos de coleta registrados no SQLite. Coleta: data e horário da execução. Estado: OK, parcial ou indisponível. Consultas API: quantidade de requisições realizadas. Regiões: continentes com dados disponíveis nas duas fontes. Erros: quantidade de falhas registradas no ciclo.']
     };
