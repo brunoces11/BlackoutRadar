@@ -29,6 +29,20 @@
     .metric details { font-size: .75rem; color: #b8ccd8; margin-top: 8px; }
     .metric details summary { cursor: pointer; }
     .metric details small { display: block; overflow-wrap: anywhere; margin-top: 5px; }
+    .outage-summary { margin: 14px 0 22px; }
+    .outage-summary h2 { font-size: 1.05rem; }
+    .outage-summary .card-help-button { margin-top: 0; }
+    .outage-table { table-layout: fixed; white-space: normal; margin-top: 12px; }
+    .outage-table td { width: 50%; padding: 12px 16px; vertical-align: top; border-bottom: 0; }
+    .outage-table td + td { border-left: 1px solid #243748; }
+    .outage-table tr + tr td { border-top: 1px solid #243748; }
+    .outage-table .eyebrow { letter-spacing: .06em; }
+    .outage-table b { font-size: 1.55rem; font-variant-numeric: tabular-nums; }
+    .outage-table small { display: block; margin-top: 3px; font-size: .75rem; line-height: 1.4; }
+    .outage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 7px; }
+    .outage-actions > details, .outage-actions > button { margin-top: 0; }
+    .outage-actions > button { padding: 4px 8px; font-size: .75rem; }
+    @media (max-width: 740px) { .outage-table td { padding: 10px; } }
     .event-dialog { width: min(760px,calc(100% - 32px)); max-height: 84vh; padding: 20px;
       border: 1px solid #486078; border-radius: 14px; background: #101d2c; color: #e8eef6; font: inherit; font-size: .87rem; }
     .event-dialog::backdrop { background: #020812bd; }
@@ -233,15 +247,21 @@
       <p id="os-calibration">Aguardando calibração.</p><div id="os-limits"></div>
     </details>
   </section>
-  <section class="grid" aria-labelledby="outages-heading">
+  <section class="panel metric outage-summary" aria-labelledby="outages-heading">
     <div class="section-head"><h2 id="outages-heading">OUTAGES Monitor<button type="button" class="card-help-button" data-card-help="outages" aria-label="Ajuda sobre OUTAGES Monitor" aria-controls="card-help-popup" aria-expanded="false">?</button></h2></div>
-    <div class="panel metric"><div class="eyebrow">OUTAGES · 24h</div><b id="new-anomalies">—</b><small>Início registrado pela fonte</small></div>
-    <div class="panel metric"><div class="eyebrow">OUTAGES Ativos</div><b id="active-events">—</b><small>Na última consulta à Cloudflare</small></div>
-    <div class="panel metric"><div class="eyebrow">Outages · total</div><b id="alerts-total">—</b><small>Desde a ativação</small></div>
-    <div class="panel metric"><div class="eyebrow">Não verificados</div><b id="alerts-pending">—</b><details id="outage-details"><summary>Ver alertas</summary>
+    <table class="outage-table" aria-label="Resumo de outages"><tbody>
+      <tr>
+        <td><div class="eyebrow">OUTAGES · 24h</div><b id="new-anomalies">—</b><small>Início registrado pela fonte</small></td>
+        <td><div class="eyebrow">OUTAGES Ativos</div><b id="active-events">—</b><small>Na última consulta à Cloudflare</small></td>
+      </tr>
+      <tr>
+        <td><div class="eyebrow">Outages · total</div><b id="alerts-total">—</b><small>Desde a ativação</small></td>
+        <td><div class="eyebrow">Não verificados</div><b id="alerts-pending">—</b><div class="outage-actions"><details id="outage-details"><summary>Ver alertas</summary>
       <dialog class="event-dialog" id="outage-dialog" aria-labelledby="outage-details-title"><div class="event-head"><h3 id="outage-details-title">Outages e anomalias identificados</h3><form method="dialog"><button aria-label="Fechar detalhes dos eventos">Fechar</button></form></div>
         <p class="muted">Histórico coletado, incluindo eventos já verificados. O contador de pendências corresponde aos alertas de outage.</p><p id="outage-details-note" role="status"></p><button id="outage-details-refresh" type="button">Atualizar</button><div id="outage-pending-items"></div><button id="outage-details-more" type="button" hidden>Carregar mais</button>
-      </dialog></details><button id="acknowledge" title="Reconhecer e silenciar os alertas pendentes" disabled>Verifiquei</button></div>
+      </dialog></details><button id="acknowledge" title="Reconhecer e silenciar os alertas pendentes" disabled>Verifiquei</button></div></td>
+      </tr>
+    </tbody></table>
   </section>
   <section class="panel history"><div class="section-head"><div><h2>Histórico das verificações<button type="button" class="card-help-button" data-card-help="history" aria-label="Ajuda sobre histórico das verificações" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><div class="muted">Últimos 20 ciclos gravados no SQLite</div></div>
     <span class="muted" id="source-update">Fonte atualizada: —</span></div>
