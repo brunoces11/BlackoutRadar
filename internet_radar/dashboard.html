@@ -30,6 +30,15 @@
     .metric details summary { cursor: pointer; }
     .metric details small { display: block; overflow-wrap: anywhere; margin-top: 5px; }
     .outage-summary { margin: 14px 0 22px; }
+    .global-incidents { margin: 14px 0; }
+    .global-incidents > h1 { margin-bottom: 12px; }
+    .global-incidents-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 14px; align-items: stretch; }
+    .global-incidents-grid > .panel { min-width: 0; margin: 0; }
+    .global-incidents-grid > .outage-summary { padding: 16px 14px; }
+    .global-incidents-grid .outage-table td { padding: 12px 10px; }
+    .global-incidents-grid > .chart-panel > .section-head { flex-wrap: wrap; gap: 8px 12px; }
+    .global-incidents-grid > .chart-panel > .section-head > div { min-width: 0; }
+    @media (max-width: 980px) { .global-incidents-grid { grid-template-columns: minmax(0, 1fr); } }
     .outage-summary h2 { font-size: 1.05rem; }
     .outage-summary .card-help-button { margin-top: 0; }
     .outage-table { table-layout: fixed; white-space: normal; margin-top: 12px; }
@@ -123,7 +132,7 @@
       .chart-panel, .history { padding: 18px 16px; }
     }
     .continental-section { padding: 13px 18px 11px; }
-    .chart-panel + .continental-section { margin-top: 14px; }
+    .global-incidents + .continental-section { margin-top: 14px; }
     .continental-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
     .continental-heading h2 { font-size: 1.05rem; }
     .continental-heading .muted { font-size: .8rem; }
@@ -188,8 +197,27 @@
 <div class="shell">
   <header><div class="brand">◉ <span>INTERNET</span> RADAR</div><span class="badge" id="health">Carregando…</span></header>
   <div id="error"></div>
+  <section class="global-incidents" aria-labelledby="global-incidents-heading">
+    <h1 id="global-incidents-heading">Incidentes globais</h1>
+    <div class="global-incidents-grid">
+  <section class="panel metric outage-summary" aria-labelledby="outages-heading">
+    <div class="section-head"><h2 id="outages-heading">OUTAGES Monitor<button type="button" class="card-help-button" data-card-help="outages" aria-label="Ajuda sobre OUTAGES Monitor" aria-controls="card-help-popup" aria-expanded="false">?</button></h2></div>
+    <table class="outage-table" aria-label="Resumo de outages"><tbody>
+      <tr>
+        <td><div class="eyebrow">OUTAGES · 24h</div><b id="new-anomalies">—</b><small>Início registrado pela fonte</small></td>
+        <td><div class="eyebrow">OUTAGES Ativos</div><b id="active-events">—</b><small>Na última consulta à Cloudflare</small></td>
+      </tr>
+      <tr>
+        <td><div class="eyebrow">Outages · total</div><b id="alerts-total">—</b><small>Desde a ativação</small></td>
+        <td><div class="eyebrow">Não verificados</div><b id="alerts-pending">—</b><div class="outage-actions"><details id="outage-details"><summary>Ver alertas</summary>
+      <dialog class="event-dialog" id="outage-dialog" aria-labelledby="outage-details-title"><div class="event-head"><h3 id="outage-details-title">Outages e anomalias identificados</h3><form method="dialog"><button aria-label="Fechar detalhes dos eventos">Fechar</button></form></div>
+        <p class="muted">Histórico coletado, incluindo eventos já verificados. O contador de pendências corresponde aos alertas de outage.</p><p id="outage-details-note" role="status"></p><button id="outage-details-refresh" type="button">Atualizar</button><div id="outage-pending-items"></div><button id="outage-details-more" type="button" hidden>Carregar mais</button>
+      </dialog></details><button id="acknowledge" title="Reconhecer e silenciar os alertas pendentes" disabled>Verifiquei</button></div></td>
+      </tr>
+    </tbody></table>
+  </section>
   <section class="panel chart-panel">
-    <div class="section-head"><div><h1>Incidências ao longo do tempo<button type="button" class="card-help-button" data-card-help="incidents" aria-label="Ajuda sobre incidências ao longo do tempo" aria-controls="card-help-popup" aria-expanded="false">?</button></h1><div class="muted">Eixo X: tempo · Eixo Y: quantidade de eventos iniciados</div></div>
+    <div class="section-head"><div><h2>Incidências ao longo do tempo<button type="button" class="card-help-button" data-card-help="incidents" aria-label="Ajuda sobre incidências ao longo do tempo" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><div class="muted">Eixo X: tempo · Eixo Y: quantidade de eventos iniciados</div></div>
       <div class="switch" aria-label="Período do gráfico">
         <button data-days="1">24h</button><button data-days="7">7 dias</button>
         <button data-days="30" class="active">30 dias</button><button data-days="90">90 dias</button><button data-days="186">6 meses</button><button data-days="365">1 ano</button>
@@ -198,6 +226,8 @@
     <div class="legend"><span><i style="background:#41d8cc"></i>Anomalias</span><span><i style="background:#f2af69"></i>Interrupções</span></div>
     <div class="muted" id="average" style="margin-top:10px">Média no período: —</div>
     <p class="footnote">Arraste o eixo Y para ajustar de 9 a 50 incidências, com uma linha por incidência; valores acima de 50 ampliam a escala automaticamente. Contagem por início; zero significa nenhum evento registrado na janela consultada, não ausência comprovada de problemas na internet.</p>
+  </section>
+    </div>
   </section>
   <section class="panel continental-section" aria-labelledby="continental-heading">
     <div class="section-head">
@@ -246,22 +276,6 @@
       <p>Queda = (mediana − atual) ÷ mediana × 100. A mediana usa a mesma hora UTC e dia da semana das quatro semanas anteriores. Intermediário = pico histórico × 1,15; altíssimo = intermediário × 1,50. A última hora avaliada para calibrar os limites começa em 26/11/2026 às 16h UTC. Cada episódio pode ter dois avisos sonoros, mas conta uma vez no total.</p>
       <p id="os-calibration">Aguardando calibração.</p><div id="os-limits"></div>
     </details>
-  </section>
-  <section class="panel metric outage-summary" aria-labelledby="outages-heading">
-    <div class="section-head"><h2 id="outages-heading">OUTAGES Monitor<button type="button" class="card-help-button" data-card-help="outages" aria-label="Ajuda sobre OUTAGES Monitor" aria-controls="card-help-popup" aria-expanded="false">?</button></h2></div>
-    <table class="outage-table" aria-label="Resumo de outages"><tbody>
-      <tr>
-        <td><div class="eyebrow">OUTAGES · 24h</div><b id="new-anomalies">—</b><small>Início registrado pela fonte</small></td>
-        <td><div class="eyebrow">OUTAGES Ativos</div><b id="active-events">—</b><small>Na última consulta à Cloudflare</small></td>
-      </tr>
-      <tr>
-        <td><div class="eyebrow">Outages · total</div><b id="alerts-total">—</b><small>Desde a ativação</small></td>
-        <td><div class="eyebrow">Não verificados</div><b id="alerts-pending">—</b><div class="outage-actions"><details id="outage-details"><summary>Ver alertas</summary>
-      <dialog class="event-dialog" id="outage-dialog" aria-labelledby="outage-details-title"><div class="event-head"><h3 id="outage-details-title">Outages e anomalias identificados</h3><form method="dialog"><button aria-label="Fechar detalhes dos eventos">Fechar</button></form></div>
-        <p class="muted">Histórico coletado, incluindo eventos já verificados. O contador de pendências corresponde aos alertas de outage.</p><p id="outage-details-note" role="status"></p><button id="outage-details-refresh" type="button">Atualizar</button><div id="outage-pending-items"></div><button id="outage-details-more" type="button" hidden>Carregar mais</button>
-      </dialog></details><button id="acknowledge" title="Reconhecer e silenciar os alertas pendentes" disabled>Verifiquei</button></div></td>
-      </tr>
-    </tbody></table>
   </section>
   <section class="panel history"><div class="section-head"><div><h2>Histórico das verificações<button type="button" class="card-help-button" data-card-help="history" aria-label="Ajuda sobre histórico das verificações" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><div class="muted">Últimos 20 ciclos gravados no SQLite</div></div>
     <span class="muted" id="source-update">Fonte atualizada: —</span></div>
