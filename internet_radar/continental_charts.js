@@ -11,7 +11,7 @@
   // Uniform linear projection from 0 to 100; 50 remains the historical reference.
   const y = value => T + (1 - value / 100) * (H - T - B);
   const periodLabel = hours => ({1: '1 hora', 4: '4 horas', 8: '8 horas', 12: '12 horas',
-    24: '1 dia', 168: '1 semana', 720: '1 mês', 2160: '3 meses'})[hours];
+    24: '1 dia', 168: '1 semana', 720: '1 mês', 2160: '3 meses', 4464: '6 meses', 8760: '1 ano'})[hours];
 
   // Zoom around the grabbed time, bounded by real hourly observations.
   function zoomWindow(view, delta, anchor, count) {
@@ -77,8 +77,9 @@
     let hours = Number(period.value), payload = null, requestId = 0, view = null, drag = null;
     const hidden = new Set();
     const charts = {};
-    const dateText = (value, withTime = true) => new Date(value).toLocaleString('pt-BR', {
+    const dateText = (value, withTime = true, withYear = false) => new Date(value).toLocaleString('pt-BR', {
       timeZone: payload?.timezone || 'America/Sao_Paulo', day: '2-digit', month: '2-digit',
+      ...(withYear ? {year: '2-digit'} : {}),
       ...(withTime ? {hour: '2-digit', minute: '2-digit'} : {})
     });
     const el = (tag, attrs = {}, text) => {
@@ -103,7 +104,7 @@
           const time = new Date(first + i * step);
           const label = span <= 24 ? time.toLocaleTimeString('pt-BR', {
             timeZone: payload.timezone || 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit'
-          }) : dateText(time, false);
+          }) : dateText(time, false, span > 2160);
           chart.ticks.append(el('text', {x: x(i, n, view), y: H - 10,
             'text-anchor': tick === 0 ? 'start' : tick === ticks - 1 ? 'end' : 'middle',
             fill: '#98adbf', 'font-size': 12}, label));
@@ -229,7 +230,7 @@
 
     async function load() {
       const id = ++requestId;
-      const requested = 2160; // Load existing local history; the selector sets the initial visible span.
+      const requested = 8760; // The selector sets the initial span within the retained year.
       document.getElementById('continental-period-note').textContent = 'Carregando…';
       try {
         const response = await fetch(`/api/continents?hours=${requested}`, {cache: 'no-store'});

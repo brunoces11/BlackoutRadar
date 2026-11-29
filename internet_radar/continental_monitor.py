@@ -8,8 +8,10 @@ from datetime import datetime, timedelta, timezone
 UTC = timezone.utc
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
-PERIODS = (1, 7, 30, 90)
-PERIOD_HOURS = (1, 4, 8, 12, 24, 168, 720, 2160)
+HISTORY_DAYS = 365
+HISTORY_HOURS = HISTORY_DAYS * 24
+PERIODS = (1, 7, 30, 90, 186, HISTORY_DAYS)
+PERIOD_HOURS = (1, 4, 8, 12, 24, 168, 720, 2160, 4464, HISTORY_HOURS)
 CONTINENTS = (
     ("NA", "América do Norte", "#29dcff"),
     ("SA", "América do Sul", "#ff67ce"),
@@ -40,6 +42,11 @@ def initialize(conn):
         retrieved_at TEXT, queried_end TEXT, source_updated_at TEXT, last_hour TEXT,
         params_json TEXT, response_json TEXT, points_json TEXT NOT NULL DEFAULT '[]',
         error TEXT, PRIMARY KEY(source,continent)
+    )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS continental_history (
+        source TEXT NOT NULL, continent TEXT NOT NULL, hour TEXT NOT NULL,
+        score REAL NOT NULL, delta_pct REAL NOT NULL,
+        PRIMARY KEY(source,continent,hour)
     )""")
 
 
@@ -128,6 +135,16 @@ def measurements(values, end, updated):
     return points
 
 
+def save_history(conn, source, continent, points, start, end):
+    # Replace the queried interval so withdrawn/invalid source observations become
+    # real gaps. Older calculated indices remain intact across normal refreshes.
+    conn.execute("""DELETE FROM continental_history
+        WHERE source=? AND continent=? AND hour>=? AND hour<?""",
+        (source, continent, stamp(start), stamp(end)))
+    conn.executemany("""INSERT INTO continental_history(source,continent,hour,score,delta_pct)
+        VALUES (?,?,?,?,?)""", [(source, continent, *point) for point in points])
+
+
 def collect_series(client, source, continent, now):
     end = now.replace(minute=0, second=0, microsecond=0)
     params = parameters(source, continent, end)
@@ -137,6 +154,7 @@ def collect_series(client, source, continent, now):
     if not points or now - (date(points[-1][0]) + HOUR) > 3 * HOUR:
         raise ValueError("Continentes: última hora válida defasada mais de 3 horas")
     with client.conn:
+        save_history(client.conn, source, continent, points, end - 91 * DAY, end)
         client.conn.execute("""INSERT INTO continental_series
             (source,continent,attempted_at,retrieved_at,queried_end,source_updated_at,
              last_hour,params_json,response_json,points_json,error)
@@ -149,6 +167,29 @@ def collect_series(client, source, continent, now):
             (source, continent, stamp(now), stamp(now), stamp(end), stamp(updated),
              points[-1][0], json.dumps(params), json.dumps(result, separators=(",", ":")),
              json.dumps(points, separators=(",", ":"))))
+
+
+def backfill_series(client, source, continent, now):
+    """Keep the same hourly/30-peer calculation in every historical window."""
+    collect_series(client, source, continent, now)
+    anchor = now.replace(minute=0, second=0, microsecond=0)
+    last_offset = HISTORY_DAYS - 90
+    offsets = sorted(set(range(90, last_offset, 90)) | {last_offset})
+    for offset in offsets:
+        end = anchor - offset * DAY
+        result = client.get(f"/radar/{source}/timeseries", parameters(source, continent, end))
+        values, updated = parse_result(result, source, end)
+        points = measurements(values, end, updated)
+        if not points:
+            raise ValueError(f"Continentes: histórico indisponível em {stamp(end)}")
+        # Missing trailing timestamps are API truncation, not withdrawals. Preserve
+        # the overlapping hours already observed by a neighboring query.
+        observed_end = min(end, datetime.fromtimestamp((max(values) + 1) * 3600, UTC))
+        with client.conn:
+            save_history(client.conn, source, continent, points, end - 91 * DAY, observed_end)
+    row = client.conn.execute("""SELECT COUNT(*) AS points,MIN(hour) AS oldest,MAX(hour) AS latest
+        FROM continental_history WHERE source=? AND continent=?""", (source, continent)).fetchone()
+    return {"source": source, "continent": continent, **dict(row)}
 
 
 def record_error(conn, source, continent, now, error):
@@ -199,13 +240,20 @@ def status(conn, days, now, interval=900, *, hours=None):
     end = min(current or known) if known else now.replace(minute=0, second=0, microsecond=0) - HOUR
     # Include both endpoints: the one-hour view has two genuine hourly samples.
     times = [stamp(end - (hours - i) * HOUR) for i in range(hours + 1)]
+    history = {}
+    for point in conn.execute("""SELECT source,continent,hour,score,delta_pct FROM continental_history
+        WHERE hour>=? AND hour<=?""", (times[0], times[-1])):
+        history.setdefault((point["source"], point["continent"]), {})[point["hour"]] = [
+            round(point["score"], 6), round(point["delta_pct"], 4)]
     sources = {}
     for source in SOURCES:
         series = []
         for code, label, color in CONTINENTS:
             row = rows.get((source, code))
-            points = {p[0]: [round(p[1], 6), round(p[2], 4)]
-                      for p in json.loads(row["points_json"])} if row else {}
+            points = history.get((source, code), {})
+            if row:
+                points.update({p[0]: [round(p[1], 6), round(p[2], 4)]
+                               for p in json.loads(row["points_json"])})
             series.append({"code": code, "label": label, "color": color,
                            "points": [points.get(hour) for hour in times],
                            "error": row_error(row, now, interval),

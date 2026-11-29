@@ -42,7 +42,7 @@ PROJECT = ROOT.parent
 BASE_URL = "https://api.cloudflare.com/client/v4"
 SCHEMA_VERSION = 4
 METHOD_VERSION = "RADAR_CONTINENTS_V1"
-INCIDENCE_HISTORY_DAYS = 186  # Covers at least six calendar months, including long months.
+INCIDENCE_HISTORY_DAYS = 365
 STOP = False
 
 
@@ -355,7 +355,7 @@ def save_events(conn: sqlite3.Connection, source: str, rows: list[dict]) -> None
 
 def backfill_events(client: RadarClient, start: datetime, end: datetime) -> dict:
     """Import source history without creating retroactive notifications or alert counts."""
-    if not start < end or end - start > 364 * DAY:
+    if not start < end or end - start > 366 * DAY:
         raise ValueError("Janela historica invalida")
     report = {"start": stamp(start), "end": stamp(end), "sources": {}}
     for source in ("outages", "anomalies"):
@@ -776,7 +776,7 @@ def dashboard_timeline(conn: sqlite3.Connection, days: int, tz_name: str,
         buckets = [last_hour - (count - 1 - index) * HOUR for index in range(count)]
         first = buckets[0]
         key = lambda value: value.replace(minute=0, second=0, microsecond=0)
-        labels = [value.astimezone(ZoneInfo(tz_name)).strftime("%d/%m %Hh")
+        labels = [value.astimezone(ZoneInfo(tz_name)).strftime("%d/%m/%y %Hh" if hourly_history else "%d/%m %Hh")
                   for value in buckets]
     else:
         zone = ZoneInfo(tz_name)
@@ -784,7 +784,7 @@ def dashboard_timeline(conn: sqlite3.Connection, days: int, tz_name: str,
         buckets = [today - timedelta(days=days - 1 - index) for index in range(days)]
         first = datetime.combine(buckets[0], datetime_time.min, zone).astimezone(UTC)
         key = lambda value: value.astimezone(zone).date()
-        labels = [value.strftime("%d/%m") for value in buckets]
+        labels = [value.strftime("%d/%m/%y" if days >= 365 else "%d/%m") for value in buckets]
     counts = {bucket: {"anomalies": 0, "outages": 0} for bucket in buckets}
     for row in conn.execute(
         "SELECT source,start_at FROM events WHERE start_at>=? AND source IN ('anomalies','outages')",
@@ -909,7 +909,7 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                                 payload = continental_monitor.status(conn, days, utc_now(), interval, hours=hours)
                                 payload["timezone"] = tz_name
                             else:
-                                if days not in (1, 7, 30, 90, INCIDENCE_HISTORY_DAYS):
+                                if days not in (1, 7, 30, 90, 186, INCIDENCE_HISTORY_DAYS):
                                     return self._error(400, "Periodo invalido")
                                 history = query.get("hourly_history", ["0"])
                                 if history not in (["0"], ["1"]) or history == ["1"] and days != 1:
@@ -952,7 +952,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Monitor de trafego e interrupcoes do Cloudflare Radar")
     parser.add_argument("--once", action="store_true", help="Executa um ciclo e encerra")
     parser.add_argument("--backfill-days", type=int,
-                        help="Importa de 1 a 364 dias de eventos sem emitir alertas retroativos e encerra")
+                        help="Importa de 1 a 366 dias de eventos sem emitir alertas retroativos e encerra")
+    parser.add_argument("--backfill-continents", action="store_true",
+                        help="Importa um ano dos índices horários de NetFlows e HTTP e encerra")
     parser.add_argument("--no-audio", action="store_true",
                         help="Executa monitoramento e dashboard sem tocar audio nesta sessao")
     parser.add_argument("--diagnose", action="store_true",
@@ -965,8 +967,8 @@ def main() -> int:
     parser.add_argument("--dashboard-port", type=int,
                         default=config_int("RADAR_DASHBOARD_PORT", 8765, 1, 65535))
     args = parser.parse_args()
-    if args.backfill_days is not None and not 1 <= args.backfill_days <= 364:
-        parser.error("--backfill-days deve estar entre 1 e 364")
+    if args.backfill_days is not None and not 1 <= args.backfill_days <= 366:
+        parser.error("--backfill-days deve estar entre 1 e 366")
     token = config_value("CLOUDFLARE_API_TOKEN") or config_value("CLOUDFLARE_RADAR_API_TOKEN")
     if not token:
         print("Token ausente: configure CLOUDFLARE_API_TOKEN ou CLOUDFLARE_RADAR_API_TOKEN", file=sys.stderr)
@@ -979,11 +981,20 @@ def main() -> int:
                         format="%(asctime)s %(levelname)s %(message)s")
     db_path = path_setting("RADAR_DATABASE_PATH", ROOT / "data" / "radar.sqlite3")
     conn = connect(db_path)
-    if args.backfill_days is not None:
+    if args.backfill_days is not None or args.backfill_continents:
         try:
             end = utc_now()
-            report = backfill_events(RadarClient(token, conn, args.timeout, args.request_budget),
-                                     end - args.backfill_days * DAY, end)
+            client = RadarClient(token, conn, args.timeout, args.request_budget)
+            report = {}
+            if args.backfill_days is not None:
+                report = backfill_events(client, end - args.backfill_days * DAY, end)
+            if args.backfill_continents:
+                report["continental_history"] = []
+                for source in continental_monitor.SOURCES:
+                    for code, _, _ in continental_monitor.CONTINENTS:
+                        item = continental_monitor.backfill_series(client, source, code, end)
+                        report["continental_history"].append(item)
+                        print(json.dumps(item, ensure_ascii=False), flush=True)
             print(json.dumps(report, ensure_ascii=False), flush=True)
             return 0
         except (RadarError, ValueError, sqlite3.Error) as exc:

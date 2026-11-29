@@ -18,7 +18,7 @@ test('linear scale gives all intervals equal proportional height and preserves t
 });
 
 test('dropdown periods all have labels and the one-hour path uses two real points', () => {
-  for (const hours of [1, 4, 8, 12, 24, 168, 720, 2160]) assert.ok(periodLabel(hours));
+  for (const hours of [1, 4, 8, 12, 24, 168, 720, 2160, 4464, 8760]) assert.ok(periodLabel(hours));
   const path = seriesPath([[48, -7.7], [52, 8.3]]);
   assert.equal((path.match(/M/g) || []).length, 1);
   assert.equal((path.match(/C/g) || []).length, 1);
@@ -50,10 +50,10 @@ test('rounded curves stay within the measured endpoints, even at abrupt peaks', 
   }
 });
 
-test('three months of hourly values produce a finite continuous cubic path', () => {
-  const path = seriesPath(Array.from({length: 2160}, (_, i) => [50 + 15 * Math.sin(i / 9), 0]));
+test('a year of hourly values produces a finite continuous cubic path', () => {
+  const path = seriesPath(Array.from({length: 8761}, (_, i) => [50 + 15 * Math.sin(i / 9), 0]));
   assert.equal((path.match(/M/g) || []).length, 1);
-  assert.equal((path.match(/C/g) || []).length, 2159);
+  assert.equal((path.match(/C/g) || []).length, 8760);
   assert.ok(!/NaN|Infinity/.test(path));
 });
 
@@ -149,8 +149,8 @@ test('plot panning and axis zoom synchronize both charts without hover panels', 
   const pointer = (clientX, clientY = 208) => ({clientX, clientY, button: 0, pointerId: 7, preventDefault() {}});
   init(); await loaded();
   const full = transform(roots[0]), originalPath = lines(roots[0]).children[0].attrs.d;
-  assert.deepEqual(requests, ['/api/continents?hours=2160']);
-  assert.equal(matrix(roots[0])[0], 90); // A 24-hour view has older history available immediately.
+  assert.deepEqual(requests, ['/api/continents?hours=8760']);
+  assert.equal(matrix(roots[0])[0], 365); // A 24-hour view has a year of older history available.
   for (const root of roots) {
     const labels = root.children.filter(child => child.tag === 'text');
     assert.deepEqual(labels.map(child => child.textContent), ['0', '10', '20', '30', '40', '50', '60', '70', '80', '90', '100']);
@@ -186,11 +186,11 @@ test('plot panning and axis zoom synchronize both charts without hover panels', 
 
   // Dragging cannot move past either end of the published history.
   roots[0].onpointerdown(pointer(260, 70));
-  roots[0].onpointermove(pointer(100000, 300));
+  roots[0].onpointermove(pointer(1000000, 300));
   assert.equal(matrix(roots[0])[0], initial[0]);
   assert.ok(Math.abs(matrix(roots[0])[4] - 42 * (1 - initial[0])) < 1e-8);
-  roots[0].onpointermove(pointer(-100000, -300));
-  roots[0].onpointercancel(pointer(-100000, -300));
+  roots[0].onpointermove(pointer(-1000000, -300));
+  roots[0].onpointercancel(pointer(-1000000, -300));
   roots.forEach(root => assert.equal(transform(root), full));
   assert.equal(roots[0].capture, null);
 
@@ -242,15 +242,16 @@ test('plot panning and axis zoom synchronize both charts without hover panels', 
   assert.equal(roots[0].attrs['data-dragging'], undefined);
 
   ids['continental-period'].value = '1'; ids['continental-period'].onchange(); await loaded();
-  assert.equal(matrix(roots[0])[0], 2160);
+  assert.equal(matrix(roots[0])[0], 8760);
   roots[0].onpointerdown(pointer(260)); roots[0].onpointermove(pointer(500)); roots[0].onpointercancel(pointer(500));
   roots.forEach(root => {
-    assert.equal(matrix(root)[0], 2160);
+    assert.equal(matrix(root)[0], 8760);
     assert.equal(lines(root).children[0].attrs.d, originalPath);
   });
   assert.equal(roots[0].capture, null);
 
-  ids['continental-period'].value = '2160'; ids['continental-period'].onchange(); await loaded();
+  ids['continental-period'].value = '8760'; ids['continental-period'].onchange(); await loaded();
   roots[0].onpointerdown(pointer(260, 70)); roots[0].onpointermove(pointer(500, 70)); roots[0].onpointerup(pointer(500, 70));
   roots.forEach(root => assert.equal(transform(root), 'matrix(1 0 0 1 0 0)'));
+  roots.forEach(root => assert.ok(tickLabels(root).every(label => /\d{2}\/\d{2}\/\d{2}/.test(label))));
 });

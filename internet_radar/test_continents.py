@@ -127,6 +127,58 @@ class ContinentalTests(unittest.TestCase):
         self.assertTrue(all(p is not None for p in points[0]))
         with self.assertRaises(ValueError): cm.status(self.conn, 2, NOW)
 
+    def historical_client(self):
+        def get(endpoint, params):
+            end = cm.date(next(value for key, value in params if key == "dateEnd"))
+            return fixture("http" if "/http/" in endpoint else "netflows", end)
+        self.client.get.side_effect = get
+        return self.client
+
+    def test_year_backfill_is_continuous_and_regular_refresh_preserves_old_indices(self):
+        client = self.historical_client()
+        report = cm.backfill_series(client, "netflows", "EU", NOW)
+        self.assertEqual(client.get.call_count, 5)
+        year = cm.status(self.conn, 365, NOW)
+        values = year["sources"]["netflows"]["series"][2]["points"]
+        self.assertEqual(len(year["times"]), 8761)
+        self.assertTrue(all(value == [50, 0] for value in values))
+        self.assertLessEqual(cm.date(report["oldest"]), NOW - 365 * cm.DAY)
+        old_hour = year["times"][0]
+        cm.collect_series(client, "netflows", "EU", NOW + cm.HOUR)
+        self.assertEqual(client.get.call_count, 6)  # Live collection still makes just one API call.
+        old = self.conn.execute("SELECT score,delta_pct FROM continental_history WHERE hour=?", (old_hour,)).fetchone()
+        self.assertEqual(tuple(old), (50, 0))
+        week = cm.status(self.conn, 7, NOW + cm.HOUR)
+        refreshed = cm.status(self.conn, 365, NOW + cm.HOUR)
+        self.assertEqual(week["sources"]["netflows"]["series"][2]["points"],
+                         refreshed["sources"]["netflows"]["series"][2]["points"][-169:])
+
+    def test_withdrawn_hours_become_gaps_in_both_live_and_retained_history(self):
+        cm.backfill_series(self.historical_client(), "http", "EU", NOW)
+        data = fixture("http")
+        missing = cm.stamp(NOW - 10 * cm.HOUR)
+        index = data["p0"]["timestamps"].index(missing)
+        data["p0"]["values"][index] = None
+        self.client.get.side_effect = None
+        self.client.get.return_value = data
+        cm.collect_series(self.client, "http", "EU", NOW)
+        self.assertIsNone(self.conn.execute("SELECT score FROM continental_history WHERE source='http' AND hour=?", (missing,)).fetchone())
+        year = cm.status(self.conn, 365, NOW)
+        values = year["sources"]["http"]["series"][2]["points"]
+        self.assertIsNone(values[year["times"].index(missing)])
+        self.assertEqual(values[0], [50, 0])
+        self.assertEqual(sum(value is None for value in values), 1)
+
+    def test_year_history_survives_restart_and_source_failure(self):
+        cm.backfill_series(self.historical_client(), "netflows", "EU", NOW)
+        self.conn.close()
+        self.conn = radar.connect(Path(self.temp.name) / "radar.sqlite3")
+        cm.record_error(self.conn, "netflows", "EU", NOW, "HTTP 503")
+        year = cm.status(self.conn, 365, NOW)
+        series = year["sources"]["netflows"]["series"][2]
+        self.assertEqual(series["error"], "HTTP 503")
+        self.assertTrue(all(point is not None for point in series["points"]))
+
     def test_short_periods_end_at_published_data_and_share_the_same_values(self):
         cm.collect_series(self.client, "netflows", "EU", NOW)
         views = [cm.status(self.conn, None, NOW, hours=hours) for hours in cm.PERIOD_HOURS]

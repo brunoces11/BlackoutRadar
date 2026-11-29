@@ -180,7 +180,7 @@
         <option value="1">1 hora</option><option value="4">4 horas</option>
         <option value="8">8 horas</option><option value="12">12 horas</option>
         <option value="24">1 dia</option><option value="168">1 semana</option>
-        <option value="720" selected>1 mês</option><option value="2160">3 meses</option>
+        <option value="720" selected>1 mês</option><option value="2160">3 meses</option><option value="4464">6 meses</option><option value="8760">1 ano</option>
       </select></div>
     </div>
     <div class="continental-grid">
@@ -196,7 +196,7 @@
     <div class="continental-meta">
       <div class="continental-legend" id="continent-legend" aria-label="Mostrar ou ocultar continentes"></div>
       <span class="continental-health" id="continents-health">Aguardando coleta</span>
-      <p class="continental-caption" title="Cada ponto usa a mediana da mesma hora UTC nos 30 dias anteriores. Dados horários; ausências geram lacunas. Selecione a legenda para mostrar ou ocultar continentes. Arraste o gráfico para navegar no histórico disponível de até três meses; arraste o eixo X para ampliar ou compactar o tempo. Duplo clique restaura o período selecionado.">50 = mediana (30d) · arraste: gráfico ↔ tempo · eixo X ↔ zoom</p>
+      <p class="continental-caption" title="Cada ponto usa a mediana da mesma hora UTC nos 30 dias anteriores. Dados horários; ausências geram lacunas. Selecione a legenda para mostrar ou ocultar continentes. Arraste o gráfico para navegar no histórico disponível de até um ano; arraste o eixo X para ampliar ou compactar o tempo. Duplo clique restaura o período selecionado.">50 = mediana (30d) · arraste: gráfico ↔ tempo · eixo X ↔ zoom</p>
     </div>
   </section>
   <section class="os-section" aria-label="Monitoramento por sistema operacional">
@@ -235,7 +235,7 @@
     <div class="section-head"><div><h1>Incidências ao longo do tempo<button type="button" class="card-help-button" data-card-help="incidents" aria-label="Ajuda sobre incidências ao longo do tempo" aria-controls="card-help-popup" aria-expanded="false">?</button></h1><div class="muted">Eixo X: tempo · Eixo Y: quantidade de eventos iniciados</div></div>
       <div class="switch" aria-label="Período do gráfico">
         <button data-days="1">24h</button><button data-days="7">7 dias</button>
-        <button data-days="30" class="active">30 dias</button><button data-days="90">90 dias</button><button data-days="186">6 meses</button>
+        <button data-days="30" class="active">30 dias</button><button data-days="90">90 dias</button><button data-days="186">6 meses</button><button data-days="365">1 ano</button>
       </div></div>
     <svg id="chart" viewBox="0 0 900 300" role="img" tabindex="0" aria-label="Gráfico temporal de anomalias e interrupções; arraste o gráfico para navegar no tempo, o eixo X para ajustar o tempo e o eixo Y para ajustar de 9 a 50 incidências; expansão automática acima de 50; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
     <div class="legend"><span><i style="background:#41d8cc"></i>Anomalias</span><span><i style="background:#f2af69"></i>Interrupções</span></div>
@@ -495,7 +495,7 @@
     const request=++timelineRequest, requestedDays=days;
     try {
       const urls=['/api/status',`/api/timeline?days=${requestedDays}`,'/api/runs',
-        requestedDays===1?'/api/timeline?days=1&hourly_history=1':'/api/timeline?days=186'];
+        requestedDays===1?'/api/timeline?days=1&hourly_history=1':'/api/timeline?days=365'];
       const [status,timeline,runs,history]=await Promise.all(urls.map(async url=>{
         const response=await fetch(url,{cache:'no-store'});
         if(!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -612,7 +612,7 @@
       http: ['HTTP/HTTPS: requisições classificadas', 'Mede o volume de requisições web classificadas pela Cloudflare como provavelmente humanas, excluindo as automatizadas. Cada continente é comparado à mediana da mesma hora UTC dos 30 dias anteriores. 50 significa atividade habitual, valores inferiores indicam redução e superiores indicam aumento. A escala é um índice relativo, não uma contagem de pessoas nem o total de requisições.'],
       os: ['Monitoramento por sistema operacional', 'Windows, macOS, Linux, iOS e Android: volume global de requisições web classificadas como humanas. Cada indicador compara a última hora completa à mediana da mesma hora e dia da semana nas quatro semanas anteriores. 50 é a referência normal; abaixo ou acima indica redução ou aumento. Atenção, intermediário e altíssimo seguem os limites de queda históricos de cada sistema. Os contadores exibem episódios registrados e pendências.'],
       outages: ['OUTAGES Monitor', 'Reúne anomalias de tráfego e interrupções observadas pela Cloudflare. OUTAGES · 24h conta novas anomalias na janela de 24 horas da referência dos dados. OUTAGES Ativos soma outages e anomalias ativos, sem duplicar anomalias vinculadas a outages ativos. Outages · total conta alertas de outage desde a ativação; Não verificados mostra os pendentes de reconhecimento local. Ver alertas abre os detalhes e o histórico; Verifiquei reconhece as pendências. Não representa todas as interrupções da internet.'],
-      incidents: ['Incidências ao longo do tempo', 'Eventos distintos registrados pela Cloudflare, agrupados pela data de início, com até 186 dias de histórico (pelo menos seis meses). Verde: anomalias; laranja: interrupções. Arraste o gráfico para navegar e o eixo X para ajustar o tempo. Arraste o eixo Y para ajustar de 9 a 50 incidências, com uma linha por incidência; picos acima de 50 expandem a escala automaticamente. As setas para cima/baixo também ajustam Y; duplo clique ou Home restaura. A média resume o período selecionado. Zero indica ausência de registros, não ausência comprovada de problemas.'],
+      incidents: ['Incidências ao longo do tempo', 'Eventos distintos registrados pela Cloudflare, agrupados pela data de início, com até 365 dias de histórico (um ano). Verde: anomalias; laranja: interrupções. Arraste o gráfico para navegar e o eixo X para ajustar o tempo. Arraste o eixo Y para ajustar de 9 a 50 incidências, com uma linha por incidência; picos acima de 50 expandem a escala automaticamente. As setas para cima/baixo também ajustam Y; duplo clique ou Home restaura. A média resume o período selecionado. Zero indica ausência de registros, não ausência comprovada de problemas.'],
       history: ['Histórico das verificações', 'Exibe os últimos 20 ciclos de coleta registrados no SQLite. Coleta: data e horário da execução. Estado: OK, parcial ou indisponível. Consultas API: quantidade de requisições realizadas. Regiões: continentes com dados disponíveis nas duas fontes. Erros: quantidade de falhas registradas no ciclo.']
     };
     const popup = document.getElementById('card-help-popup');

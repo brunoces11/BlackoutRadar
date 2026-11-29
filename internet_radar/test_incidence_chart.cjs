@@ -94,4 +94,8 @@ test('incidence chart zooms on its axis and pans through available history', () 
   vm.runInContext('days=186; timelineHistory=history; resetTimelineView()', context);
   assert.deepEqual(view(), {start:0,end:185});
   assert.equal(chart.children.filter(node=>node.tag==='line').length, 10);
+  context.history = {labels:Array.from({length:365},(_,i)=>`dia ${i}`),
+    anomalies:Array(365).fill(0),outages:Array(365).fill(0)};
+  vm.runInContext('days=365; timelineHistory=history; resetTimelineView()', context);
+  assert.deepEqual(view(), {start:0,end:364});
 });
