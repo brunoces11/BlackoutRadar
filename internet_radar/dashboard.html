@@ -28,6 +28,21 @@
     .metric details { font-size: .75rem; color: #b8ccd8; margin-top: 8px; }
     .metric details summary { cursor: pointer; }
     .metric details small { display: block; overflow-wrap: anywhere; margin-top: 5px; }
+    .event-dialog { width: min(760px,calc(100% - 32px)); max-height: 84vh; padding: 20px;
+      border: 1px solid #486078; border-radius: 14px; background: #101d2c; color: #e8eef6; font: inherit; font-size: .87rem; }
+    .event-dialog::backdrop { background: #020812bd; }
+    .event-dialog .event-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+    .event-dialog h3, .event-dialog h4 { margin: 0; }
+    .event-dialog h4 { margin-top: 12px; font-size: .87rem; }
+    .event-dialog form { margin: 0; }
+    .event-dialog button { margin: 0; }
+    .event-dialog .event-entry { border-top: 1px solid #304658; padding: 10px 0; font-size: .85rem; }
+    .event-entry > summary { color: #dce9f2; font-weight: 600; overflow-wrap: anywhere; }
+    .event-fields { display: grid; grid-template-columns: minmax(110px,1fr) minmax(0,3fr); gap: 6px 14px; margin: 12px 0; }
+    .event-fields dt { color: #91aabb; }
+    .event-fields dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .event-raw { max-height: 280px; overflow: auto; padding: 10px; background: #09111d; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .event-dialog a { color: #70e3ed; }
     .os-section { margin-top: 18px; }
     .os-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 10px; margin: 10px 0; }
     .os-grid .metric { padding: 14px 12px; min-width: 0; }
@@ -122,6 +137,22 @@
     .continental-legend i { width: 10px; height: 3px; border-radius: 3px; background: var(--continent-color); }
     .continental-legend button[aria-pressed="false"] { opacity: .4; }
     .continental-caption { margin: 0; font-size: .73rem; color: #93aabd; }
+    .card-help-button { display: inline-flex; align-items: center; justify-content: center;
+      width: 16px; height: 16px; min-width: 16px; padding: 0; margin-inline-start: 6px;
+      border: 1px solid #587286; border-radius: 50%; background: transparent; color: #a8bdca;
+      font: 600 11px/1 system-ui, sans-serif; vertical-align: middle; cursor: help; flex-shrink: 0; }
+    .continental-column h3 > .card-help-button { margin-inline-start: 0; align-self: center; }
+    .card-help-button:hover, .card-help-button[aria-expanded="true"] {
+      background: #1d4b55; color: #eafffb; border-color: #41d8cc; }
+    .card-help-button:focus-visible { outline: 2px solid #41d8cc; outline-offset: 3px; }
+    .card-help-popup { position: fixed; z-index: 1000; width: 300px; max-width: calc(100vw - 20px);
+      max-height: calc(100vh - 20px); overflow: auto; padding: 12px 14px; border: 1px solid #3c566a;
+      border-radius: 10px; background: #152638; color: #cbdbe5; box-shadow: 0 8px 26px #0008;
+      font: 400 .79rem/1.48 system-ui, sans-serif; text-align: left; pointer-events: none; }
+    .card-help-popup[hidden] { display: none; }
+    .card-help-popup[data-pinned="true"] { pointer-events: auto; }
+    .card-help-popup strong { display: block; color: #e8eef6; font-size: .85rem; margin-bottom: 5px; }
+    .card-help-popup p { margin: 0; }
     @media (max-width: 800px) {
       .continental-section { padding: 12px 14px; }
       .continental-section > .section-head { flex-direction: row; align-items: center; }
@@ -148,11 +179,11 @@
     </div>
     <div class="continental-grid">
       <div class="continental-column">
-        <h3 title="Tráfego total observado na rede Cloudflare">NetFlows <span>(volume relativo de dados)</span></h3>
+        <h3 title="Tráfego total observado na rede Cloudflare">NetFlows <span>(volume relativo de dados)</span><button type="button" class="card-help-button" data-card-help="netflows" aria-label="Ajuda sobre volume relativo de dados" aria-controls="card-help-popup" aria-expanded="false" title="">?</button></h3>
         <svg id="netflows-chart" viewBox="0 0 520 160" role="img" tabindex="0" aria-label="Volume relativo de dados por continente; arraste o eixo X para ampliar ou compactar o tempo; duplo clique restaura; teclado: mais, menos e Home"></svg>
       </div>
       <div class="continental-column">
-        <h3 title="Requisições HTTP/HTTPS classificadas como provavelmente humanas pela Cloudflare">HTTP/HTTPS <span>(requisições classificadas)</span></h3>
+        <h3 title="Requisições HTTP/HTTPS classificadas como provavelmente humanas pela Cloudflare">HTTP/HTTPS <span>(requisições classificadas)</span><button type="button" class="card-help-button" data-card-help="http" aria-label="Ajuda sobre requisições classificadas" aria-controls="card-help-popup" aria-expanded="false" title="">?</button></h3>
         <svg id="http-chart" viewBox="0 0 520 160" role="img" tabindex="0" aria-label="Requisições por continente; arraste o eixo X para ampliar ou compactar o tempo; duplo clique restaura; teclado: mais, menos e Home"></svg>
       </div>
     </div>
@@ -163,7 +194,7 @@
     </div>
   </section>
   <section class="os-section" aria-label="Monitoramento por sistema operacional">
-    <div class="section-head"><h2>Requisições HTTP/HTTPS por sistema operacional</h2><span class="muted" id="os-health">Aguardando coleta</span></div>
+    <div class="section-head"><h2>Requisições HTTP/HTTPS por sistema operacional<button type="button" class="card-help-button" data-card-help="os" aria-label="Ajuda sobre requisições por sistema operacional" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><span class="muted" id="os-health">Aguardando coleta</span></div>
     <div class="os-grid" id="os-cards">
       <div class="panel metric os-card" data-os="WINDOWS" data-level="unknown"><div class="eyebrow"><svg class="os-logo" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><path d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/></svg><span>Windows</span></div><div class="os-gauge" role="img" aria-label="Atividade relativa à mediana: aguardando dados"></div><span class="os-state">Sem dados</span></div>
       <div class="panel metric os-card" data-os="MACOSX" data-level="unknown"><div class="eyebrow"><svg class="os-logo" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg><span>macOS</span></div><div class="os-gauge" role="img" aria-label="Atividade relativa à mediana: aguardando dados"></div><span class="os-state">Sem dados</span></div>
@@ -171,7 +202,10 @@
       <div class="panel metric os-card" data-os="IOS" data-level="unknown"><div class="eyebrow"><svg class="os-logo" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg><span>iOS</span></div><div class="os-gauge" role="img" aria-label="Atividade relativa à mediana: aguardando dados"></div><span class="os-state">Sem dados</span></div>
       <div class="panel metric os-card" data-os="ANDROID" data-level="unknown"><div class="eyebrow"><svg class="os-logo" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><path d="M18.4395 5.5586c-.675 1.1664-1.352 2.3318-2.0274 3.498-.0366-.0155-.0742-.0286-.1113-.043-1.8249-.6957-3.484-.8-4.42-.787-1.8551.0185-3.3544.4643-4.2597.8203-.084-.1494-1.7526-3.021-2.0215-3.4864a1.1451 1.1451 0 0 0-.1406-.1914c-.3312-.364-.9054-.4859-1.379-.203-.475.282-.7136.9361-.3886 1.5019 1.9466 3.3696-.0966-.2158 1.9473 3.3593.0172.031-.4946.2642-1.3926 1.0177C2.8987 12.176.452 14.772 0 18.9902h24c-.119-1.1108-.3686-2.099-.7461-3.0683-.7438-1.9118-1.8435-3.2928-2.7402-4.1836a12.1048 12.1048 0 0 0-2.1309-1.6875c.6594-1.122 1.312-2.2559 1.9649-3.3848.2077-.3615.1886-.7956-.0079-1.1191a1.1001 1.1001 0 0 0-.8515-.5332c-.5225-.0536-.9392.3128-1.0488.5449zm-.0391 8.461c.3944.5926.324 1.3306-.1563 1.6503-.4799.3197-1.188.0985-1.582-.4941-.3944-.5927-.324-1.3307.1563-1.6504.4727-.315 1.1812-.1086 1.582.4941zM7.207 13.5273c.4803.3197.5506 1.0577.1563 1.6504-.394.5926-1.1038.8138-1.584.4941-.48-.3197-.5503-1.0577-.1563-1.6504.4008-.6021 1.1087-.8106 1.584-.4941z"/></svg><span>Android</span></div><div class="os-gauge" role="img" aria-label="Atividade relativa à mediana: aguardando dados"></div><span class="os-state">Sem dados</span></div>
       <div class="panel metric"><div class="eyebrow">OS total</div><b id="os-total">—</b><small>Episódios desde a ativação</small></div>
-      <div class="panel metric"><div class="eyebrow">OS não verificados</div><b id="os-pending">—</b><details><summary>Ver alertas</summary><div id="os-pending-items"></div></details><button id="os-acknowledge" disabled>Verifiquei</button></div>
+      <div class="panel metric"><div class="eyebrow">OS não verificados</div><b id="os-pending">—</b><details id="os-details"><summary>Ver alertas</summary>
+        <dialog class="event-dialog" id="os-dialog" aria-labelledby="os-details-title"><div class="event-head"><h3 id="os-details-title">Alertas por sistema operacional</h3><form method="dialog"><button aria-label="Fechar detalhes de OS">Fechar</button></form></div>
+          <p id="os-details-note" role="status"></p><button id="os-details-refresh" type="button">Atualizar</button><div id="os-pending-items"></div><button id="os-details-more" type="button" hidden>Carregar mais</button>
+        </dialog></details><button id="os-acknowledge" disabled>Verifiquei</button></div>
     </div>
     <details class="os-audit"><summary>Referência e critérios dos alertas</summary>
       <p>Atividade relativa à mediana: escala de 0 a 100 pontos, não porcentagem de usuários ou de requisições. 50 = tráfego igual à mediana; abaixo de 50 = menos requisições; acima de 50 = mais requisições. Pontos = 100 × atual ÷ (atual + mediana). Zero exige tráfego realmente zerado; 100 é o limite teórico da escala. Dados indisponíveis aparecem como “—”.</p>
@@ -185,10 +219,13 @@
     <div class="panel metric"><div class="eyebrow">Novas anomalias · 24h</div><b id="new-anomalies">—</b><small>Início registrado pela fonte</small></div>
     <div class="panel metric"><div class="eyebrow">Eventos ativos</div><b id="active-events">—</b><small>Na última consulta à Cloudflare</small></div>
     <div class="panel metric"><div class="eyebrow">Outages · total</div><b id="alerts-total">—</b><small>Desde a ativação</small></div>
-    <div class="panel metric"><div class="eyebrow">Não verificados</div><b id="alerts-pending">—</b><details><summary>Ver alertas</summary><div id="outage-pending-items"></div></details><button id="acknowledge" title="Reconhecer e silenciar os alertas pendentes" disabled>Verifiquei</button></div>
+    <div class="panel metric"><div class="eyebrow">Não verificados</div><b id="alerts-pending">—</b><details id="outage-details"><summary>Ver alertas</summary>
+      <dialog class="event-dialog" id="outage-dialog" aria-labelledby="outage-details-title"><div class="event-head"><h3 id="outage-details-title">Outages e anomalias identificados</h3><form method="dialog"><button aria-label="Fechar detalhes dos eventos">Fechar</button></form></div>
+        <p class="muted">Histórico coletado, incluindo eventos já verificados. O contador de pendências corresponde aos alertas de outage.</p><p id="outage-details-note" role="status"></p><button id="outage-details-refresh" type="button">Atualizar</button><div id="outage-pending-items"></div><button id="outage-details-more" type="button" hidden>Carregar mais</button>
+      </dialog></details><button id="acknowledge" title="Reconhecer e silenciar os alertas pendentes" disabled>Verifiquei</button></div>
   </section>
   <section class="panel chart-panel">
-    <div class="section-head"><div><h1>Incidências ao longo do tempo</h1><div class="muted">Eixo X: tempo · Eixo Y: quantidade de eventos iniciados</div></div>
+    <div class="section-head"><div><h1>Incidências ao longo do tempo<button type="button" class="card-help-button" data-card-help="incidents" aria-label="Ajuda sobre incidências ao longo do tempo" aria-controls="card-help-popup" aria-expanded="false">?</button></h1><div class="muted">Eixo X: tempo · Eixo Y: quantidade de eventos iniciados</div></div>
       <div class="switch" aria-label="Período do gráfico">
         <button data-days="1">24h</button><button data-days="7">7 dias</button>
         <button data-days="30" class="active">30 dias</button><button data-days="90">90 dias</button>
@@ -198,13 +235,14 @@
     <div class="muted" id="average" style="margin-top:10px">Média no período: —</div>
     <p class="footnote">Contagem de eventos distintos por início; zero significa nenhum evento registrado na janela consultada, não ausência comprovada de problemas na internet.</p>
   </section>
-  <section class="panel history"><div class="section-head"><div><h2>Histórico das verificações</h2><div class="muted">Últimos 20 ciclos gravados no SQLite</div></div>
+  <section class="panel history"><div class="section-head"><div><h2>Histórico das verificações<button type="button" class="card-help-button" data-card-help="history" aria-label="Ajuda sobre histórico das verificações" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><div class="muted">Últimos 20 ciclos gravados no SQLite</div></div>
     <span class="muted" id="source-update">Fonte atualizada: —</span></div>
     <div class="table-wrap"><table><thead><tr><th>Coleta</th><th>Estado</th><th>Consultas API</th><th>Regiões</th><th>Erros</th></tr></thead><tbody id="run-rows"></tbody></table></div>
   </section>
   <div class="meta"><span>Cloudflare Radar · Tráfego observado na rede Cloudflare; não representa toda a internet.</span><span id="updated">—</span></div>
 </div>
 <script src="/continental_charts.js"></script>
+<script src="/event_details.js"></script>
 <script>
   const $ = id => document.getElementById(id);
   const NS = 'http://www.w3.org/2000/svg';
@@ -263,12 +301,6 @@
     $('alerts-pending').textContent=available?alerts.pending:'—';
     lastOutageNotification=Math.max(0,...(alerts?.pending_items || []).map(item=>item.notification_id || 0));
     $('acknowledge').disabled=!available || alerts.pending===0 || !lastOutageNotification;
-    const items=$('outage-pending-items'); items.replaceChildren();
-    for (const item of alerts?.pending_items || []) {
-      const line=document.createElement('small');
-      line.textContent=`${item.location} · ${dateText(item.alerted_at)} · ${item.outage_id}`;
-      items.append(line);
-    }
     return available;
   }
   const numberText = value => Number(value).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -338,13 +370,6 @@
     $('os-pending').textContent=ready?data.pending:'—';
     lastOSNotification=Math.max(0,...(data?.pending_items || []).map(item=>item.notification_id || 0));
     $('os-acknowledge').disabled=!ready || data.pending===0 || !lastOSNotification;
-    const pendingItems=$('os-pending-items'); pendingItems.replaceChildren();
-    for (const item of data?.pending_items || []) {
-      const line=document.createElement('small');
-      const label=({WINDOWS:'Windows',MACOSX:'macOS',LINUX:'Linux',IOS:'iOS',ANDROID:'Android'})[item.os] || item.os;
-      line.textContent=`${label} · ${item.level===2?'Altíssimo':'Intermediário'} · ${dateText(item.created_at)} · #${item.episode_id}`;
-      pendingItems.append(line);
-    }
     const systems=data?.systems || [];
     $('os-health').textContent=data?.error?'Coleta indisponível: '+data.error:
       systems.length && systems.every(item=>item.available)?'Horas completas · atualização a cada ciclo':'Aguardando dados válidos e recentes';
@@ -463,9 +488,74 @@
     $('error').style.display='block';
   } else {
     ContinentalCharts.init();
+    EventDetails.init(() => timezone);
     load(); setInterval(load,60000); setInterval(refreshAlerts,5000);
   }
 </script>
 <script src="/target-mode/target-mode.js"></script>
+<div id="card-help-popup" class="card-help-popup" role="tooltip" hidden><strong></strong><p></p></div>
+<script>
+  (() => {
+    const help = {
+      netflows: ['NetFlows: volume relativo de dados', 'Mede o volume de bytes transferidos na rede Cloudflare, incluindo seus diferentes serviços. Cada linha representa um continente. A escala de 0 a 100 compara a hora medida à mediana da mesma hora UTC dos 30 dias anteriores: 50 é o padrão, abaixo de 50 indica queda e acima indica aumento. Não representa uma porcentagem do tráfego mundial. Lacunas indicam dados indisponíveis.'],
+      http: ['HTTP/HTTPS: requisições classificadas', 'Mede o volume de requisições web classificadas pela Cloudflare como provavelmente humanas, excluindo as automatizadas. Cada continente é comparado à mediana da mesma hora UTC dos 30 dias anteriores. 50 significa atividade habitual, valores inferiores indicam redução e superiores indicam aumento. A escala é um índice relativo, não uma contagem de pessoas nem o total de requisições.'],
+      os: ['Monitoramento por sistema operacional', 'Windows, macOS, Linux, iOS e Android: volume global de requisições web classificadas como humanas. Cada indicador compara a última hora completa à mediana da mesma hora e dia da semana nas quatro semanas anteriores. 50 é a referência normal; abaixo ou acima indica redução ou aumento. Atenção, intermediário e altíssimo seguem os limites de queda históricos de cada sistema. Os contadores exibem episódios registrados e pendências.'],
+      incidents: ['Incidências ao longo do tempo', 'Quantidade de eventos distintos registrados pela Cloudflare, agrupados pela data de início. A linha verde representa anomalias de tráfego; a laranja, interrupções (outages). O eixo X mostra horas ou dias, e o Y, a quantidade de ocorrências. A média resume o período selecionado. Zero significa ausência de registros nesse intervalo, não ausência comprovada de problemas.'],
+      history: ['Histórico das verificações', 'Exibe os últimos 20 ciclos de coleta registrados no SQLite. Coleta: data e horário da execução. Estado: OK, parcial ou indisponível. Consultas API: quantidade de requisições realizadas. Regiões: continentes com dados disponíveis nas duas fontes. Erros: quantidade de falhas registradas no ciclo.']
+    };
+    const popup = document.getElementById('card-help-popup');
+    const buttons = document.querySelectorAll('.card-help-button');
+    let active = null, pinned = false;
+    function closeHelp() {
+      if (active) {
+        active.setAttribute('aria-expanded', 'false');
+        active.removeAttribute('aria-describedby');
+      }
+      active = null; pinned = false; popup.hidden = true; popup.dataset.pinned = 'false';
+    }
+    function positionHelp() {
+      if (!active) return;
+      const anchor = active.getBoundingClientRect();
+      if (anchor.bottom < 0 || anchor.top > window.innerHeight) { closeHelp(); return; }
+      const margin = 10, gap = 8;
+      const box = popup.getBoundingClientRect();
+      const left = Math.max(margin, Math.min(anchor.left, window.innerWidth - box.width - margin));
+      const preferredTop = anchor.bottom + gap + box.height <= window.innerHeight - margin
+        ? anchor.bottom + gap : anchor.top - box.height - gap;
+      popup.style.left = `${left}px`;
+      popup.style.top = `${Math.max(margin, Math.min(preferredTop, window.innerHeight - box.height - margin))}px`;
+    }
+    function openHelp(button, pin = false) {
+      if (active && active !== button) closeHelp();
+      active = button; pinned = pin;
+      const [title, text] = help[button.dataset.cardHelp];
+      popup.querySelector('strong').textContent = title;
+      popup.querySelector('p').textContent = text;
+      popup.dataset.pinned = String(pinned); popup.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+      button.setAttribute('aria-describedby', popup.id);
+      positionHelp();
+    }
+    buttons.forEach(button => {
+      button.addEventListener('pointerenter', event => {
+        if (!pinned && event.pointerType !== 'touch') openHelp(button);
+      });
+      button.addEventListener('pointerleave', () => {
+        if (active === button && !pinned && !button.matches(':focus-visible')) closeHelp();
+      });
+      button.addEventListener('focus', () => { if (!pinned) openHelp(button); });
+      button.addEventListener('blur', () => { if (active === button && !pinned) closeHelp(); });
+      button.addEventListener('click', () => {
+        if (active === button && pinned) closeHelp(); else openHelp(button, true);
+      });
+    });
+    document.addEventListener('pointerdown', event => {
+      if (active && !popup.contains(event.target) && !event.target.closest('.card-help-button')) closeHelp();
+    });
+    document.addEventListener('keydown', event => { if (active && event.key === 'Escape') closeHelp(); });
+    window.addEventListener('resize', positionHelp);
+    window.addEventListener('scroll', positionHelp, {passive: true});
+  })();
+</script>
 </body>
 </html>

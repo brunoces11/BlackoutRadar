@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import os_monitor
 import continental_monitor
+import event_details
 from push_notifications import PushNotifications
 
 
@@ -850,13 +851,16 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                 elif parsed.path == "/continental_charts.js":
                     body = (ROOT / "continental_charts.js").read_bytes()
                     content_type = "text/javascript; charset=utf-8"
+                elif parsed.path == "/event_details.js":
+                    body = (ROOT / "event_details.js").read_bytes()
+                    content_type = "text/javascript; charset=utf-8"
                 elif parsed.path == "/target-mode/target-mode.js":
                     body = (ROOT / "target-mode" / "target-mode.js").read_bytes()
                     content_type = "text/javascript; charset=utf-8"
                 elif parsed.path == "/target-mode/target-mode.css":
                     body = (ROOT / "target-mode" / "target-mode.css").read_bytes()
                     content_type = "text/css; charset=utf-8"
-                elif parsed.path in ("/api/status", "/api/timeline", "/api/runs", "/api/continents"):
+                elif parsed.path in ("/api/status", "/api/timeline", "/api/runs", "/api/continents", "/api/events"):
                     with closing(sqlite3.connect(db_path, timeout=5)) as conn:
                         conn.row_factory = sqlite3.Row
                         conn.execute("PRAGMA query_only=ON")
@@ -865,6 +869,13 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                             payload = dashboard_status(conn, interval, tz_name)
                         elif parsed.path == "/api/runs":
                             payload = dashboard_runs(conn)
+                        elif parsed.path == "/api/events":
+                            query = urllib.parse.parse_qs(parsed.query)
+                            try:
+                                payload = event_details.page(conn, query.get("kind", ["outage"])[0],
+                                    int(query.get("offset", ["0"])[0]))
+                            except ValueError:
+                                return self._error(400, "Consulta de detalhes invalida")
                         else:
                             query = urllib.parse.parse_qs(parsed.query)
                             try:

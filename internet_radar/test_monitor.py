@@ -12,9 +12,11 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from unittest.mock import MagicMock, Mock, patch
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 
 import os_monitor as osmon
 import radar
+import event_details
 from push_notifications import PushNotifications
 
 NOW = datetime(2026, 11, 26, 19, tzinfo=timezone.utc)
@@ -59,6 +61,103 @@ class TimelineTests(unittest.TestCase):
                         self.assertEqual(timeline["labels"][-2:], ["25/11", "26/11"])
                         self.assertEqual(timeline["outages"][-2:], [1, 0])
                         self.assertEqual(timeline["anomalies"][-2:], [0, 1])
+
+
+class EventDetailsTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = radar.connect(Path(":memory:"))
+        self.addCleanup(self.conn.close)
+        self.conn.execute("UPDATE alert_state SET initialized=1")
+        self.conn.commit()
+
+    def test_full_outage_and_linked_anomaly_are_both_accessible(self):
+        outage = {"id": "same-id", "eventType": "OUTAGE", "startDate": radar.stamp(NOW),
+                  "endDate": radar.stamp(NOW+radar.HOUR), "description": "Real description",
+                  "outage": {"outageCause": "POWER_OUTAGE"}, "locationsDetails": [{"name": "Brasil"}]}
+        anomaly = {"uuid": "same-id", "startDate": radar.stamp(NOW), "status": "VERIFIED",
+                   "outageId": "same-id", "type": "AS", "asnDetails": {"asn": "123", "name": "Network"}}
+        radar.save_events(self.conn, "outages", [outage])
+        radar.save_events(self.conn, "anomalies", [anomaly])
+        radar.record_outage_alerts(self.conn, [outage])
+        before = self.conn.total_changes
+        result = event_details.page(self.conn, "outage")
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(len({item["key"] for item in result["items"]}), 2)
+        self.assertEqual(result["items"][0]["raw"], outage)
+        self.assertEqual(result["items"][1]["raw"], anomaly)
+        self.assertEqual(result["items"][1]["source_status"], "VERIFIED")
+        self.assertEqual(self.conn.total_changes, before)
+        self.assertEqual(radar.alert_counts(self.conn)["pending"], 1)
+        radar.acknowledge_alerts(self.conn)
+        self.assertEqual(event_details.page(self.conn, "outage")["total"], 2)
+        self.assertTrue(all(not item["pending"] for item in event_details.page(self.conn, "outage")["items"]))
+
+    def test_baseline_and_simulated_or_legacy_alerts_without_payload_remain_visible(self):
+        self.conn.execute("UPDATE alert_state SET initialized=0")
+        radar.record_outage_alerts(self.conn, [{"id": "baseline", "startDate": radar.stamp(NOW)}])
+        radar.record_outage_alerts(self.conn, [{"id": "simulation", "startDate": radar.stamp(NOW-radar.DAY)}], simulation=True)
+        result = event_details.page(self.conn, "outage")
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(result["items"][0]["event_id"], "simulation")
+        self.assertEqual(result["items"][0]["is_simulation"], 1)
+        self.assertEqual(result["items"][0]["pending"], 1)
+        self.assertIsNone(result["items"][0]["raw"])
+        self.assertEqual(result["items"][1]["event_id"], "baseline")
+        self.assertEqual(result["items"][1]["pending"], 0)
+
+    def test_pagination_reaches_every_stored_anomaly_without_silent_truncation(self):
+        radar.save_events(self.conn, "anomalies", [{"uuid": str(i), "startDate": radar.stamp(NOW-i*radar.HOUR)}
+                                                   for i in range(115)])
+        keys, sizes, offset = [], [], 0
+        while offset is not None:
+            result = event_details.page(self.conn, "outage", offset)
+            self.assertEqual(result["total"], 115)
+            keys.extend(item["key"] for item in result["items"])
+            sizes.append(len(result["items"]))
+            offset = result["next_offset"]
+        self.assertEqual(sizes, [50, 50, 15])
+        self.assertEqual(len(set(keys)), 115)
+        self.assertEqual(keys[0], "anomalies:0")
+
+    def test_os_details_keep_each_escalation_measurement_and_closed_episode(self):
+        limits = {"medium_pct": 11.5, "critical_pct": 17.25}
+        def sample(hour, drop):
+            with self.conn:
+                osmon.record_sample(self.conn, "IOS", hour,
+                    {"current": 1-drop/100, "baseline": 1, "drop_pct": drop,
+                     "controls": [{"hour": radar.stamp(hour-7*radar.DAY), "value": 1}]}, limits, hour, hour)
+        sample(NOW, 12)
+        sample(NOW+radar.HOUR, 19)
+        sample(NOW+2*radar.HOUR, 0)
+        sample(NOW+3*radar.HOUR, 0)
+        before = self.conn.total_changes
+        item = event_details.page(self.conn, "os")["items"][0]
+        self.assertEqual(item["os"], "IOS")
+        self.assertEqual(item["ended_at"], radar.stamp(NOW+4*radar.HOUR))
+        self.assertEqual([n["sample"]["drop_pct"] for n in item["notices"]], [12, 19])
+        self.assertEqual([n["level"] for n in item["notices"]], [1, 2])
+        self.assertEqual(item["notices"][0]["sample"]["controls"][0]["value"], 1)
+        self.assertEqual(self.conn.total_changes, before)
+        radar.acknowledge_alerts(self.conn, "os")
+        historical = event_details.page(self.conn, "os")["items"][0]
+        self.assertEqual(historical["pending"], 0)
+        self.assertTrue(all(n["acknowledged_at"] for n in historical["notices"]))
+        # A later episode for the same OS must not supply the old episode's sample.
+        sample(NOW+5*radar.HOUR, 20)
+        result = event_details.page(self.conn, "os")
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(result["items"][0]["notices"][0]["sample"]["drop_pct"], 20)
+        self.assertEqual(result["items"][1]["notices"][0]["sample"]["drop_pct"], 12)
+
+    def test_os_missing_measurement_is_explicit_and_queries_are_validated(self):
+        self.conn.execute("INSERT INTO os_episodes(os,started_at,detected_at,highest_level) VALUES ('IOS',?,?,1)",
+                          (radar.stamp(NOW), radar.stamp(NOW)))
+        self.conn.execute("INSERT INTO alert_notifications(source,event_key,level,created_at) VALUES ('os','1',1,?)", (radar.stamp(NOW),))
+        item = event_details.page(self.conn, "os")["items"][0]
+        self.assertIsNone(item["notices"][0]["sample"])
+        for kind, offset in (("unknown", 0), ("os", -1), ("outage", 2**64)):
+            with self.assertRaises(ValueError): event_details.page(self.conn, kind, offset)
+        self.assertEqual(event_details.page(self.conn, "outage")["items"], [])
 
 
 class MonitorTests(unittest.TestCase):
@@ -454,6 +553,19 @@ class MonitorTests(unittest.TestCase):
             with urlopen(base+"/api/status") as response:
                 status = json.load(response)
             self.assertEqual((status["alerts"]["pending"],status["os"]["pending"]),(1,1))
+            for kind in ("outage", "os"):
+                with urlopen(base+"/api/events?kind="+kind) as response:
+                    details = json.load(response)
+                self.assertEqual(details["kind"], kind)
+                self.assertEqual(details["total"], 1)
+                self.assertEqual(details["items"][0]["pending"], 1)
+            with urlopen(base+"/event_details.js") as response:
+                self.assertIn(b"showModal", response.read())
+            for query in ("kind=invalid", "kind=os&offset=-1", "kind=os&offset=text", "offset="+str(2**64)):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(base+"/api/events?"+query)
+                self.assertEqual(error.exception.code, 400)
+                error.exception.close()
             request = Request(base+"/api/alerts/os/acknowledge",method="POST",headers={
                 "X-Requested-With":"internet-radar",
                 "X-Alert-Through":str(status["os"]["pending_items"][0]["notification_id"])})
