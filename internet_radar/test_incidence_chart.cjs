@@ -12,6 +12,8 @@ test('incidence chart zooms on its axis and pans through available history', () 
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     getScreenCTM() { return {inverse() { return {}; }}; }
+    contains(node) { return this.children.includes(node); }
+    addEventListener() {}
     focus() {}
     setPointerCapture(id) { this.capture = id; }
     hasPointerCapture(id) { return this.capture === id; }

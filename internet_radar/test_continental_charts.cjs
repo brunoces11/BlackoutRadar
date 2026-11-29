@@ -109,6 +109,8 @@ test('plot panning and axis zoom synchronize both charts without hover panels', 
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes; }
     getBoundingClientRect() { return {left: 0, top: 0, width: 520, height: 220.8}; }
+    contains(node) { return this.children.includes(node); }
+    addEventListener() {}
     focus() {}
     setPointerCapture(id) { this.capture = id; }
     hasPointerCapture(id) { return this.capture === id; }

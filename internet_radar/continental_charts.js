@@ -72,6 +72,102 @@
     return segments.join(' ');
   }
 
+  // Daily event buckets are calendar dates in the dashboard timezone, not UTC dates.
+  function bucketTime(value, timezone) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return Date.parse(value);
+    const target = Date.parse(value + 'T00:00:00Z');
+    const formatter = new Intl.DateTimeFormat('en-CA', {timeZone: timezone,
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit',
+      minute: '2-digit', second: '2-digit', hourCycle: 'h23'});
+    let result = target;
+    for (let i = 0; i < 2; i++) {
+      const p = Object.fromEntries(formatter.formatToParts(new Date(result)).map(p => [p.type, p.value]));
+      result += target - Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+    }
+    return result;
+  }
+
+  function createTimeSync() {
+    const charts = new Map();
+    let range = null, cursor = null, owner = null, applying = false;
+    function draw(chart) {
+      const f = chart.frame();
+      if (!f) return;
+      if (!chart.layer || !chart.root.contains(chart.layer)) {
+        const node = (tag, attrs) => {
+          const n = document.createElementNS(NS, tag);
+          Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v));
+          return n;
+        };
+        chart.layer = node('g', {'class': 'time-cursor', 'pointer-events': 'none', 'aria-hidden': 'true'});
+        chart.line = node('line', {stroke: '#ffffff', 'stroke-opacity': .6,
+          'stroke-width': 1, 'stroke-dasharray': '4 4', 'vector-effect': 'non-scaling-stroke'});
+        chart.tag = node('g', {});
+        chart.box = node('rect', {width: 132, height: 20, rx: 4, fill: '#17283a', stroke: '#ffffff', 'stroke-opacity': .3});
+        chart.text = node('text', {x: 66, y: 14, 'text-anchor': 'middle', fill: '#ffffff', 'font-size': 11});
+        chart.tag.append(chart.box, chart.text); chart.layer.append(chart.line, chart.tag);
+        chart.root.append(chart.layer);
+      }
+      const visible = cursor !== null && cursor >= f.start && cursor <= f.end;
+      chart.layer.setAttribute('display', visible ? 'inline' : 'none');
+      if (!visible) return;
+      const x = f.left + (cursor - f.start) / (f.end - f.start) * (f.right - f.left);
+      for (const [k, v] of Object.entries({x1: x, x2: x, y1: f.top, y2: f.bottom})) chart.line.setAttribute(k, v);
+      chart.tag.setAttribute('transform', `translate(${Math.max(f.left, Math.min(f.right - 132, x - 66))} ${f.bottom + 2})`);
+      chart.text.textContent = new Date(cursor).toLocaleString('pt-BR', {timeZone: f.timezone,
+        day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+      chart.layer.setAttribute('data-time', new Date(cursor).toISOString());
+    }
+    function sync(id) {
+      if (applying) return;
+      const f = charts.get(id)?.frame();
+      if (!f || !Number.isFinite(f.start + f.end) || f.end <= f.start) return;
+      range = {start: f.start, end: f.end};
+      applying = true;
+      try { for (const [key, chart] of charts) if (key !== id) chart.apply(range); }
+      finally { applying = false; }
+      for (const chart of charts.values()) draw(chart);
+    }
+    function refresh(id, restore = false) {
+      const chart = charts.get(id);
+      if (!chart) return;
+      if (restore && range && !applying) {
+        applying = true;
+        try { chart.apply(range); } finally { applying = false; }
+      }
+      draw(chart);
+    }
+    function hide(id) {
+      if (owner !== id) return;
+      owner = cursor = null;
+      for (const chart of charts.values()) draw(chart);
+    }
+    function register(id, root, frame, apply) {
+      if (charts.has(id)) return;
+      const chart = {root, frame, apply}; charts.set(id, chart);
+      root.addEventListener('pointermove', event => {
+        if (event.pointerType === 'touch') return;
+        const matrix = root.getScreenCTM();
+        if (!matrix) return hide(id);
+        const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+        const f = frame();
+        if (!f || p.x < f.left || p.x > f.right || p.y < f.top || p.y > f.bottom) return hide(id);
+        sync(id);
+        cursor = f.start + (p.x - f.left) / (f.right - f.left) * (f.end - f.start); owner = id;
+        for (const chart of charts.values()) draw(chart);
+      });
+      root.addEventListener('pointerleave', () => hide(id));
+      root.addEventListener('pointercancel', () => hide(id));
+      refresh(id, true);
+    }
+    function updated(id, following) {
+      if (range && following) sync(id);
+      else refresh(id, true);
+    }
+    return {register, sync, refresh, updated};
+  }
+  const timeSync = createTimeSync();
+
   function init() {
     const period = document.getElementById('continental-period');
     let hours = Number(period.value), payload = null, requestId = 0, view = null, drag = null;
@@ -110,6 +206,7 @@
             fill: '#98adbf', 'font-size': 12}, label));
         }
       }
+      for (const source of Object.keys(charts)) timeSync.refresh(source);
     }
 
     function resetView() {
@@ -152,6 +249,7 @@
         view = drag.mode === 'pan' ? panWindow(drag.view, delta, payload.times.length) :
           zoomWindow(drag.view, delta, drag.anchor, payload.times.length);
         updateView();
+        timeSync.sync('netflows');
       };
       const endDrag = event => {
         if (!drag || drag.root !== root || drag.pointerId !== event.pointerId) return;
@@ -162,7 +260,9 @@
       root.onlostpointercapture = endDrag;
       root.ondblclick = event => {
         const pos = axisPosition(root, event);
-        if (pos.y >= T && pos.y <= H && pos.x >= L && pos.x <= W - R) resetView();
+        if (pos.y >= T && pos.y <= H && pos.x >= L && pos.x <= W - R) {
+          resetView(); timeSync.sync('netflows');
+        }
       };
       root.onkeydown = event => {
         if (!payload || !['+', '=', '-', '_', 'Home', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
@@ -173,6 +273,7 @@
           updateView();
         }
         else { view = zoomWindow(view, ['+', '='].includes(event.key) ? 60 : -60, .5, payload.times.length); updateView(); }
+        timeSync.sync('netflows');
       };
     }
 
@@ -206,6 +307,20 @@
           fill: 'transparent', class: 'continental-axis-handle', 'aria-hidden': 'true'}));
         charts[source] = {lines, ticks};
         bindAxis(root);
+        timeSync.register(source, root, () => {
+          if (!payload || !view) return null;
+          const first = Date.parse(payload.times[0]);
+          const step = (Date.parse(payload.times.at(-1)) - first) / (payload.times.length - 1);
+          return {start: first + view.start * step, end: first + view.end * step,
+            left: L, right: W - R, top: T, bottom: H - B, timezone: payload.timezone};
+        }, range => {
+          const first = Date.parse(payload.times[0]);
+          const step = (Date.parse(payload.times.at(-1)) - first) / (payload.times.length - 1);
+          const next = {start: (range.start - first) / step, end: (range.end - first) / step};
+          if (Math.abs(next.start - view.start) < 1e-7 && Math.abs(next.end - view.end) < 1e-7) return;
+          view = next; updateView();
+          document.getElementById('continental-period-note').textContent = 'Período sincronizado';
+        });
       }
       updateView();
       const note = document.getElementById('continents-health');
@@ -238,6 +353,7 @@
         const data = await response.json();
         if (id !== requestId) return;
         if (data.hours !== requested) throw new Error('Aguardando atualização do monitor');
+        const following = !!payload && view.end >= payload.times.length - 1 - 1e-6;
         if (!payload || payload.hours !== data.hours || payload.times.length !== data.times.length) {
           const end = data.times.length - 1;
           view = {start: Math.max(0, end - hours), end};
@@ -250,6 +366,7 @@
         clearDrag();
         payload = data;
         render();
+        timeSync.updated('netflows', following);
         document.getElementById('continental-period-note').textContent = '';
       } catch (error) {
         if (id !== requestId) return;
@@ -260,10 +377,10 @@
     period.onchange = () => {
       hours = Number(period.value);
       clearDrag();
-      if (payload) resetView(); else load();
+      if (payload) { resetView(); timeSync.sync('netflows'); } else load();
     };
     load();
     setInterval(load, 60000);
   }
-  return {curve, seriesPath, y, periodLabel, zoomWindow, panWindow, init};
+  return {curve, seriesPath, y, periodLabel, zoomWindow, panWindow, bucketTime, createTimeSync, timeSync, init};
 });

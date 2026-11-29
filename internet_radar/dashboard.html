@@ -109,6 +109,7 @@
       .chart-panel, .history { padding: 18px 16px; }
     }
     .continental-section { padding: 13px 18px 11px; }
+    .chart-panel + .continental-section { margin-top: 14px; }
     .continental-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
     .continental-heading h2 { font-size: 1.05rem; }
     .continental-heading .muted { font-size: .8rem; }
@@ -173,6 +174,17 @@
 <div class="shell">
   <header><div class="brand">◉ <span>INTERNET</span> RADAR</div><span class="badge" id="health">Carregando…</span></header>
   <div id="error"></div>
+  <section class="panel chart-panel">
+    <div class="section-head"><div><h1>Incidências ao longo do tempo<button type="button" class="card-help-button" data-card-help="incidents" aria-label="Ajuda sobre incidências ao longo do tempo" aria-controls="card-help-popup" aria-expanded="false">?</button></h1><div class="muted">Eixo X: tempo · Eixo Y: quantidade de eventos iniciados</div></div>
+      <div class="switch" aria-label="Período do gráfico">
+        <button data-days="1">24h</button><button data-days="7">7 dias</button>
+        <button data-days="30" class="active">30 dias</button><button data-days="90">90 dias</button><button data-days="186">6 meses</button><button data-days="365">1 ano</button>
+      </div></div>
+    <svg id="chart" viewBox="0 0 900 300" role="img" tabindex="0" aria-label="Gráfico temporal de anomalias e interrupções; arraste o gráfico para navegar no tempo, o eixo X para ajustar o tempo e o eixo Y para ajustar de 9 a 50 incidências; expansão automática acima de 50; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
+    <div class="legend"><span><i style="background:#41d8cc"></i>Anomalias</span><span><i style="background:#f2af69"></i>Interrupções</span></div>
+    <div class="muted" id="average" style="margin-top:10px">Média no período: —</div>
+    <p class="footnote">Arraste o eixo Y para ajustar de 9 a 50 incidências, com uma linha por incidência; valores acima de 50 ampliam a escala automaticamente. Contagem por início; zero significa nenhum evento registrado na janela consultada, não ausência comprovada de problemas na internet.</p>
+  </section>
   <section class="panel continental-section" aria-labelledby="continental-heading">
     <div class="section-head">
       <div class="continental-heading"><h2 id="continental-heading">Atividade por continente</h2><span class="muted" id="continental-period-note">Aguardando coleta</span></div>
@@ -231,17 +243,6 @@
         <p class="muted">Histórico coletado, incluindo eventos já verificados. O contador de pendências corresponde aos alertas de outage.</p><p id="outage-details-note" role="status"></p><button id="outage-details-refresh" type="button">Atualizar</button><div id="outage-pending-items"></div><button id="outage-details-more" type="button" hidden>Carregar mais</button>
       </dialog></details><button id="acknowledge" title="Reconhecer e silenciar os alertas pendentes" disabled>Verifiquei</button></div>
   </section>
-  <section class="panel chart-panel">
-    <div class="section-head"><div><h1>Incidências ao longo do tempo<button type="button" class="card-help-button" data-card-help="incidents" aria-label="Ajuda sobre incidências ao longo do tempo" aria-controls="card-help-popup" aria-expanded="false">?</button></h1><div class="muted">Eixo X: tempo · Eixo Y: quantidade de eventos iniciados</div></div>
-      <div class="switch" aria-label="Período do gráfico">
-        <button data-days="1">24h</button><button data-days="7">7 dias</button>
-        <button data-days="30" class="active">30 dias</button><button data-days="90">90 dias</button><button data-days="186">6 meses</button><button data-days="365">1 ano</button>
-      </div></div>
-    <svg id="chart" viewBox="0 0 900 300" role="img" tabindex="0" aria-label="Gráfico temporal de anomalias e interrupções; arraste o gráfico para navegar no tempo, o eixo X para ajustar o tempo e o eixo Y para ajustar de 9 a 50 incidências; expansão automática acima de 50; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
-    <div class="legend"><span><i style="background:#41d8cc"></i>Anomalias</span><span><i style="background:#f2af69"></i>Interrupções</span></div>
-    <div class="muted" id="average" style="margin-top:10px">Média no período: —</div>
-    <p class="footnote">Arraste o eixo Y para ajustar de 9 a 50 incidências, com uma linha por incidência; valores acima de 50 ampliam a escala automaticamente. Contagem por início; zero significa nenhum evento registrado na janela consultada, não ausência comprovada de problemas na internet.</p>
-  </section>
   <section class="panel history"><div class="section-head"><div><h2>Histórico das verificações<button type="button" class="card-help-button" data-card-help="history" aria-label="Ajuda sobre histórico das verificações" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><div class="muted">Últimos 20 ciclos gravados no SQLite</div></div>
     <span class="muted" id="source-update">Fonte atualizada: —</span></div>
     <div class="table-wrap"><table><thead><tr><th>Coleta</th><th>Estado</th><th>Consultas API</th><th>Regiões</th><th>Erros</th></tr></thead><tbody id="run-rows"></tbody></table></div>
@@ -258,6 +259,7 @@
   let lastOutageNotification = 0, lastOSNotification = 0;
   let timelineHistory = null, timelineView = null, timelineDrag = null, timelineRequest = 0;
   let timelineY = null, timelineCeiling = 9;
+  let timelineDailyHistory=null, timelineHourlyHistory=null, timelineSelectionPending=false;
   function dateText(value) {
     if (!value) return '—';
     return new Date(value).toLocaleString('pt-BR', {timeZone: timezone, day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
@@ -272,12 +274,12 @@
   function drawChart(data) {
     $('chart').replaceChildren();
     const left=48, right=16, top=18, bottom=38, width=900-left-right, height=300-top-bottom;
-    const start=Math.floor(timelineView.start), end=Math.ceil(timelineView.end);
+    const start=Math.max(0,Math.floor(timelineView.start)), end=Math.min(data.labels.length-1,Math.ceil(timelineView.end));
     const maxValue=Math.max(1, ...data.anomalies.slice(start,end+1), ...data.outages.slice(start,end+1));
     const ceiling=Math.max(9,maxValue>50?Math.ceil(maxValue):timelineY??Math.ceil(maxValue));
     timelineCeiling=ceiling;
     const labelEvery=Math.max(1,Math.ceil(ceiling/9));
-    const x=i => left + (i-timelineView.start)*width/Math.max(1,timelineView.end-timelineView.start);
+    const x=i => left + (i-timelineView.start)*width/Math.max(1e-9,timelineView.end-timelineView.start);
     const y=value => top + height*(1-value/ceiling);
     for (let value=0; value<=ceiling; value++) {
       const labeled=value===0 || value===ceiling || value%labelEvery===0 && ceiling-value>=labelEvery;
@@ -308,9 +310,38 @@
     const yHint=document.createElementNS(NS,'title');
     yHint.textContent='Arraste para cima para ampliar; para baixo para compactar (9–50 incidências). Setas ↑/↓ ajustam a escala; duplo clique restaura.';
     yHandle.append(yHint);
+    ContinentalCharts.timeSync.refresh('incidents');
+    const average=$('average'), unit=data.days===1?'hora':'dia';
+    const mean=field=>{
+      const values=data[field].slice(Math.max(start,Math.ceil(timelineView.start)),Math.max(start,Math.floor(timelineView.end)+1));
+      return values.length?(values.reduce((a,b)=>a+b,0)/values.length).toFixed(2).replace('.',','):'—';
+    };
+    if (average) average.textContent=`Média visível: ${mean('anomalies')} anomalias/${unit} · ${mean('outages')} interrupções/${unit}`;
+  }
+  function timelineFrame() {
+    if (!timelineHistory?.buckets || !timelineView) return null;
+    const first=ContinentalCharts.bucketTime(timelineHistory.buckets[0],timezone);
+    const step=timelineHistory.days===1?3600000:86400000;
+    const height=Number($('chart').getAttribute('viewBox').split(' ')[3]);
+    return {start:first+timelineView.start*step,end:first+timelineView.end*step,
+      left:48,right:884,top:18,bottom:height-38,timezone};
+  }
+  function applyTimelineRange(range) {
+    if (timelineSelectionPending || !timelineHistory?.buckets) return;
+    const detail=range.end-range.start<=48*3600000?timelineHourlyHistory:timelineDailyHistory;
+    if (detail) timelineHistory=detail;
+    const first=ContinentalCharts.bucketTime(timelineHistory.buckets[0],timezone);
+    const step=timelineHistory.days===1?3600000:86400000;
+    const next={start:(range.start-first)/step,end:(range.end-first)/step};
+    if (timelineView && Math.abs(next.start-timelineView.start)<1e-7 && Math.abs(next.end-timelineView.end)<1e-7) return;
+    timelineView=next;
+    document.querySelectorAll('[data-days]').forEach(item=>item.classList.remove('active'));
+    drawChart(timelineHistory);
   }
   function resetTimelineView() {
     if (!timelineHistory) return;
+    const detail=days===1?timelineHourlyHistory:timelineDailyHistory;
+    if (detail) timelineHistory=detail;
     const end=timelineHistory.labels.length-1;
     timelineView={start:Math.max(0,end-(days===1?23:days-1)),end};
     timelineY=null;
@@ -357,14 +388,15 @@
       timelineView=timelineDrag.mode==='pan' ? ContinentalCharts.panWindow(timelineDrag.view,delta*466/width,count) :
         ContinentalCharts.zoomWindow(timelineDrag.view,delta,timelineDrag.anchor,count);
       drawChart(timelineHistory);
+      ContinentalCharts.timeSync.sync('incidents');
     };
     const end=event=>{ if (timelineDrag && timelineDrag.pointerId===event.pointerId) clearTimelineDrag(); };
     root.onpointerup=end; root.onpointercancel=end; root.onlostpointercapture=end;
-    root.ondblclick=()=>resetTimelineView();
+    root.ondblclick=()=>{ resetTimelineView(); ContinentalCharts.timeSync.sync('incidents'); };
     root.onkeydown=event=>{
       if (!timelineHistory || !['+','=','-','_','Home','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
       event.preventDefault();
-      if (event.key==='Home') return resetTimelineView();
+      if (event.key==='Home') { resetTimelineView(); ContinentalCharts.timeSync.sync('incidents'); return; }
       if (event.key==='ArrowUp' || event.key==='ArrowDown') {
         timelineY=Math.max(9,Math.min(50,timelineCeiling+(event.key==='ArrowUp'?-1:1)));
         drawChart(timelineHistory);
@@ -374,7 +406,9 @@
       timelineView=event.key.startsWith('Arrow') ? ContinentalCharts.panWindow(timelineView,event.key==='ArrowLeft'?46.6:-46.6,count) :
         ContinentalCharts.zoomWindow(timelineView,['+','='].includes(event.key)?60:-60,.5,count);
       drawChart(timelineHistory);
+      ContinentalCharts.timeSync.sync('incidents');
     };
+    ContinentalCharts.timeSync.register('incidents',root,timelineFrame,applyTimelineRange);
   }
   function renderRuns(runs) {
     const body=$('run-rows'); body.replaceChildren();
@@ -495,8 +529,8 @@
     const request=++timelineRequest, requestedDays=days;
     try {
       const urls=['/api/status',`/api/timeline?days=${requestedDays}`,'/api/runs',
-        requestedDays===1?'/api/timeline?days=1&hourly_history=1':'/api/timeline?days=365'];
-      const [status,timeline,runs,history]=await Promise.all(urls.map(async url=>{
+        '/api/timeline?days=365','/api/timeline?days=1&hourly_history=1'];
+      const [status,timeline,runs,dailyHistory,hourlyHistory]=await Promise.all(urls.map(async url=>{
         const response=await fetch(url,{cache:'no-store'});
         if(!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json();
@@ -515,6 +549,8 @@
         $('source-update').textContent='Fonte atualizada: '+dateText(run.coverage?.source_last_updated_at);
       }
       clearTimelineDrag();
+      timelineDailyHistory=dailyHistory; timelineHourlyHistory=hourlyHistory;
+      const history=requestedDays===1?hourlyHistory:dailyHistory;
       if (timelineHistory && timelineView && timelineHistory.days===history.days && timelineHistory.buckets && history.buckets) {
         const span=timelineView.end-timelineView.start, end=history.labels.length-1;
         let shift=history.buckets.indexOf(timelineHistory.buckets[0]);
@@ -528,10 +564,9 @@
       } else timelineView=null;
       timelineHistory=history;
       if (timelineView) drawChart(history); else resetTimelineView();
+      if (timelineSelectionPending) { timelineSelectionPending=false; ContinentalCharts.timeSync.sync('incidents'); }
+      else ContinentalCharts.timeSync.refresh('incidents',true);
       renderRuns(runs);
-      const unit=requestedDays===1?'hora':'dia';
-      const mean=values=>(values.reduce((total,value)=>total+value,0)/values.length).toFixed(2).replace('.',',');
-      $('average').textContent=`Média no período: ${mean(timeline.anomalies)} anomalias/${unit} · ${mean(timeline.outages)} interrupções/${unit}`;
       $('updated').textContent='Painel atualizado: '+dateText(new Date().toISOString());
       if (!alertsAvailable) {
         $('error').textContent='O servidor ainda está na versão anterior. Reinicie o script Python para ativar os alertas.';
@@ -590,6 +625,7 @@
   document.querySelectorAll('[data-days]').forEach(button=>button.addEventListener('click',()=>{
     days=Number(button.dataset.days);
     clearTimelineDrag(); timelineView=null; timelineHistory=null;
+    timelineSelectionPending=true;
     document.querySelectorAll('[data-days]').forEach(item=>item.classList.toggle('active',item===button));
     load();
   }));
