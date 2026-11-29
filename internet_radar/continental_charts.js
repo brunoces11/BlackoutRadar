@@ -5,7 +5,7 @@
 })(globalThis, function () {
   'use strict';
   const NS = 'http://www.w3.org/2000/svg';
-  const W = 520, H = 160, L = 42, R = 12, T = 12, B = 26;
+  const W = 520, H = 192, L = 42, R = 12, T = 12, B = 26;
   const x = (i, count, view = {start: 0, end: count - 1}) =>
     L + (i - view.start) * (W - L - R) / Math.max(1, view.end - view.start);
   // Uniform linear projection from 0 to 100; 50 remains the historical reference.
@@ -180,7 +180,7 @@
       for (const [source, data] of Object.entries(payload.sources)) {
         const root = document.getElementById(`${source}-chart`);
         root.replaceChildren();
-        for (const value of [0, 25, 50, 75, 100]) {
+        for (let value = 0; value <= 100; value += 10) {
           root.append(el('line', {x1: L, x2: W - R, y1: y(value), y2: y(value),
             stroke: value === 50 ? '#a8bbc9' : '#293b4e', 'stroke-width': value === 50 ? 1.4 : 1,
             ...(value === 50 ? {'stroke-dasharray': '5 5'} : {})}));

@@ -5,15 +5,15 @@ const {curve, seriesPath, y, periodLabel, zoomWindow, panWindow, init} = require
 test('linear scale gives all intervals equal proportional height and preserves the endpoints', () => {
   assert.ok(Math.abs((y(40) - y(60)) / (y(0) - y(100)) - .2) < 1e-10);
   assert.equal(y(100), 12);
-  assert.equal(y(0), 134);
-  assert.equal(y(50), 73);
+  assert.equal(y(0), 166);
+  assert.equal(y(50), 89);
   for (let value = 0; value <= 100; value++) {
     assert.ok(Math.abs(y(value) + y(100 - value) - 2 * y(50)) < 1e-10);
     if (value) assert.ok(y(value) < y(value - 1));
   }
   assert.ok(Math.abs((y(50) - y(55)) - (y(90) - y(95))) < 1e-10);
-  for (let value = 0; value < 100; value += 25) {
-    assert.ok(Math.abs(y(value) - y(value + 25) - (y(0) - y(100)) / 4) < 1e-10);
+  for (let value = 0; value < 100; value += 10) {
+    assert.ok(Math.abs(y(value) - y(value + 10) - (y(0) - y(100)) / 10) < 1e-10);
   }
 });
 
@@ -108,7 +108,7 @@ test('plot panning and axis zoom synchronize both charts without hover panels', 
     removeAttribute(key) { delete this.attrs[key]; }
     append(...nodes) { this.children.push(...nodes); }
     replaceChildren(...nodes) { this.children = nodes; }
-    getBoundingClientRect() { return {left: 0, top: 0, width: 520, height: 160}; }
+    getBoundingClientRect() { return {left: 0, top: 0, width: 520, height: 192}; }
     focus() {}
     setPointerCapture(id) { this.capture = id; }
     hasPointerCapture(id) { return this.capture === id; }
@@ -146,15 +146,23 @@ test('plot panning and axis zoom synchronize both charts without hover panels', 
   const transform = root => lines(root).attrs.transform;
   const matrix = root => transform(root).slice(7, -1).split(' ').map(Number);
   const tickLabels = root => root.children.find(child => child.attrs['pointer-events'] === 'none').children.map(tick => tick.textContent);
-  const pointer = (clientX, clientY = 150) => ({clientX, clientY, button: 0, pointerId: 7, preventDefault() {}});
+  const pointer = (clientX, clientY = 180) => ({clientX, clientY, button: 0, pointerId: 7, preventDefault() {}});
   init(); await loaded();
   const full = transform(roots[0]), originalPath = lines(roots[0]).children[0].attrs.d;
   assert.deepEqual(requests, ['/api/continents?hours=2160']);
   assert.equal(matrix(roots[0])[0], 90); // A 24-hour view has older history available immediately.
   for (const root of roots) {
     const labels = root.children.filter(child => child.tag === 'text');
-    assert.deepEqual(labels.map(child => child.textContent), ['0', '25', '50', '75', '100']);
-    assert.deepEqual(labels.map(child => Number(child.attrs.y)), [138, 107.5, 77, 46.5, 16]);
+    assert.deepEqual(labels.map(child => child.textContent), ['0', '10', '20', '30', '40', '50', '60', '70', '80', '90', '100']);
+    const grid = root.children.filter(child => child.tag === 'line');
+    assert.equal(grid.length, 11); // Zero baseline plus ten reference lines, from 10 through 100.
+    grid.forEach((line, i) => {
+      const expectedY = 166 - i * 15.4;
+      assert.ok(Math.abs(Number(line.attrs.y1) - expectedY) < 1e-10);
+      assert.equal(line.attrs.y1, line.attrs.y2);
+      assert.ok(Math.abs(Number(labels[i].attrs.y) - expectedY - 4) < 1e-10);
+      assert.equal(line.attrs['stroke-dasharray'], i === 5 ? '5 5' : undefined);
+    });
   }
 
   // Hovering cannot activate inspection, panning, or zoom.
