@@ -751,10 +751,12 @@ def dashboard_status(conn: sqlite3.Connection, interval: int, tz_name: str) -> d
         "server_time": stamp(utc_now())}
 
 
-def dashboard_timeline(conn: sqlite3.Connection, days: int, tz_name: str) -> dict:
-    if days == 1:
+def dashboard_timeline(conn: sqlite3.Connection, days: int, tz_name: str,
+                       hourly_history: bool = False) -> dict:
+    if days == 1 or hourly_history:
         last_hour = utc_now().replace(minute=0, second=0, microsecond=0)
-        buckets = [last_hour - (23 - index) * HOUR for index in range(24)]
+        count = 2160 if hourly_history else 24
+        buckets = [last_hour - (count - 1 - index) * HOUR for index in range(count)]
         first = buckets[0]
         key = lambda value: value.replace(minute=0, second=0, microsecond=0)
         labels = [value.astimezone(ZoneInfo(tz_name)).strftime("%d/%m %Hh")
@@ -775,7 +777,7 @@ def dashboard_timeline(conn: sqlite3.Connection, days: int, tz_name: str) -> dic
         bucket = key(value) if value else None
         if bucket in counts:
             counts[bucket][row["source"]] += 1
-    return {"days": days, "labels": labels,
+    return {"days": days, "labels": labels, "buckets": [value.isoformat() for value in buckets],
             "anomalies": [counts[bucket]["anomalies"] for bucket in buckets],
             "outages": [counts[bucket]["outages"] for bucket in buckets]}
 
@@ -892,7 +894,10 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                             else:
                                 if days not in (1, 7, 30, 90):
                                     return self._error(400, "Periodo invalido")
-                                payload = dashboard_timeline(conn, days, tz_name)
+                                history = query.get("hourly_history", ["0"])
+                                if history not in (["0"], ["1"]) or history == ["1"] and days != 1:
+                                    return self._error(400, "Periodo invalido")
+                                payload = dashboard_timeline(conn, days, tz_name, hourly_history=history == ["1"])
                     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                     content_type = "application/json; charset=utf-8"
                 else:

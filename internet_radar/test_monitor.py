@@ -62,6 +62,18 @@ class TimelineTests(unittest.TestCase):
                         self.assertEqual(timeline["outages"][-2:], [1, 0])
                         self.assertEqual(timeline["anomalies"][-2:], [0, 1])
 
+    def test_hourly_history_covers_90_days_and_retains_hourly_counts(self):
+        old = NOW - timedelta(days=60, hours=3)
+        radar.save_events(self.conn, "anomalies", [
+            {"uuid": "historical", "startDate": radar.stamp(old)}])
+        with patch.object(radar, "utc_now", return_value=NOW):
+            history = radar.dashboard_timeline(self.conn, 1, "America/Sao_Paulo", hourly_history=True)
+            recent = radar.dashboard_timeline(self.conn, 1, "America/Sao_Paulo")
+        self.assertEqual(len(history["buckets"]), 2160)
+        self.assertEqual(history["buckets"][-24:], recent["buckets"])
+        self.assertEqual(history["anomalies"][-1444], 1)
+        self.assertEqual(sum(recent["anomalies"]), 0)
+
 
 class EventDetailsTests(unittest.TestCase):
     def setUp(self):
@@ -553,6 +565,14 @@ class MonitorTests(unittest.TestCase):
             with urlopen(base+"/api/status") as response:
                 status = json.load(response)
             self.assertEqual((status["alerts"]["pending"],status["os"]["pending"]),(1,1))
+            with urlopen(base+"/api/timeline?days=1&hourly_history=1") as response:
+                history = json.load(response)
+            self.assertEqual(len(history["buckets"]), 2160)
+            for query in ("days=90&hourly_history=1", "days=1&hourly_history=2"):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(base+"/api/timeline?"+query)
+                self.assertEqual(error.exception.code, 400)
+                error.exception.close()
             for kind in ("outage", "os"):
                 with urlopen(base+"/api/events?kind="+kind) as response:
                     details = json.load(response)

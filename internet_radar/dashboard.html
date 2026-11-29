@@ -77,6 +77,8 @@
     @media (max-width: 1100px) { .os-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
     @media (max-width: 740px) { .os-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
     .chart-panel, .history { padding: 22px 24px; margin-top: 14px; }
+    #chart { user-select: none; touch-action: none; }
+    #chart[data-dragging="pan"] { cursor: grabbing; }
     h1, h2 { margin: 0; }
     h1 { font-size: 1.2rem; }
     h2 { font-size: 1.05rem; }
@@ -235,7 +237,7 @@
         <button data-days="1">24h</button><button data-days="7">7 dias</button>
         <button data-days="30" class="active">30 dias</button><button data-days="90">90 dias</button>
       </div></div>
-    <svg id="chart" viewBox="0 0 900 300" role="img" aria-label="Gráfico temporal de anomalias e interrupções"></svg>
+    <svg id="chart" viewBox="0 0 900 300" role="img" tabindex="0" aria-label="Gráfico temporal de anomalias e interrupções; arraste o gráfico para navegar no tempo e o eixo X para ampliar ou compactar; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
     <div class="legend"><span><i style="background:#41d8cc"></i>Anomalias</span><span><i style="background:#f2af69"></i>Interrupções</span></div>
     <div class="muted" id="average" style="margin-top:10px">Média no período: —</div>
     <p class="footnote">Contagem de eventos distintos por início; zero significa nenhum evento registrado na janela consultada, não ausência comprovada de problemas na internet.</p>
@@ -254,6 +256,7 @@
   let days = 30;
   let timezone = 'America/Sao_Paulo';
   let lastOutageNotification = 0, lastOSNotification = 0;
+  let timelineHistory = null, timelineView = null, timelineDrag = null, timelineRequest = 0;
   function dateText(value) {
     if (!value) return '—';
     return new Date(value).toLocaleString('pt-BR', {timeZone: timezone, day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'});
@@ -268,27 +271,90 @@
   function drawChart(data) {
     $('chart').replaceChildren();
     const left=48, right=16, top=18, bottom=38, width=900-left-right, height=300-top-bottom;
-    const n=data.labels.length, maxValue=Math.max(1, ...data.anomalies, ...data.outages);
+    const start=Math.floor(timelineView.start), end=Math.ceil(timelineView.end);
+    const maxValue=Math.max(1, ...data.anomalies.slice(start,end+1), ...data.outages.slice(start,end+1));
     const step=Math.max(1, Math.ceil(maxValue/9)), ceiling=step*9;
-    const x=i => left + i*width/Math.max(1,n-1);
+    const x=i => left + (i-timelineView.start)*width/Math.max(1,timelineView.end-timelineView.start);
     const y=value => top + height*(1-value/ceiling);
     for (let value=0; value<=ceiling; value+=step) {
       svg('line',{x1:left,y1:y(value),x2:900-right,y2:y(value),stroke:'#294052','stroke-width':1});
       svg('text',{x:left-11,y:y(value)+4,'text-anchor':'end',fill:'#90a9b8','font-size':12},String(value));
     }
-    const labelStep=Math.max(1,Math.ceil(n/7));
-    for (let i=0; i<n; i+=labelStep) svg('text',
+    const labelStep=Math.max(1,Math.ceil((timelineView.end-timelineView.start)/7));
+    for (let i=Math.ceil(timelineView.start); i<=Math.floor(timelineView.end); i+=labelStep) svg('text',
       {x:x(i),y:294,'text-anchor':'middle',fill:'#90a9b8','font-size':11},data.labels[i]);
+    const defs=svg('defs',{}), clip=document.createElementNS(NS,'clipPath');
+    clip.setAttribute('id','incidence-clip');
+    const clipRect=document.createElementNS(NS,'rect');
+    for (const [key,value] of Object.entries({x:left,y:top,width,height})) clipRect.setAttribute(key,value);
+    clip.append(clipRect); defs.append(clip);
     for (const [field,color] of [['anomalies','#41d8cc'],['outages','#f2af69']]) {
-      const path=data[field].map((value,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(value).toFixed(1)).join(' ');
-      svg('path',{d:path,fill:'none',stroke:color,'stroke-width':2.5,'stroke-linecap':'round','stroke-linejoin':'round'});
-      data[field].forEach((value,i) => {
-        const point=svg('circle',{cx:x(i),cy:y(value),r:n>35?2.5:4,fill:color});
+      const path=data[field].slice(start,end+1).map((value,j)=>(j?'L':'M')+x(start+j).toFixed(1)+' '+y(value).toFixed(1)).join(' ');
+      svg('path',{d:path,fill:'none',stroke:color,'stroke-width':2.5,'stroke-linecap':'round','stroke-linejoin':'round','clip-path':'url(#incidence-clip)'});
+      data[field].slice(start,end+1).forEach((value,j) => {
+        const i=start+j;
+        if (i<timelineView.start || i>timelineView.end) return;
+        const point=svg('circle',{cx:x(i),cy:y(value),r:end-start+1>35?2.5:4,fill:color});
         const title=document.createElementNS(NS,'title');
         title.textContent=`${data.labels[i]} · ${field==='anomalies'?'Anomalias':'Interrupções'}: ${value}`;
         point.append(title);
       });
     }
+  }
+  function resetTimelineView() {
+    if (!timelineHistory) return;
+    const end=timelineHistory.labels.length-1;
+    timelineView={start:Math.max(0,end-(days===1?23:days-1)),end};
+    drawChart(timelineHistory);
+  }
+  function clearTimelineDrag() {
+    if (!timelineDrag) return;
+    const id=timelineDrag.pointerId, root=$('chart');
+    timelineDrag=null; root.removeAttribute('data-dragging'); root.style.cursor='';
+    if (root.hasPointerCapture(id)) root.releasePointerCapture(id);
+  }
+  function timelinePosition(event) {
+    const matrix=$('chart').getScreenCTM();
+    return matrix ? new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse()) : null;
+  }
+  function bindTimeline() {
+    const root=$('chart'), left=48, right=884, top=18, bottom=262, width=right-left;
+    root.onpointerdown=event=>{
+      if (!timelineHistory || timelineDrag || event.button!==0) return;
+      const pos=timelinePosition(event);
+      if (!pos || pos.x<left || pos.x>right || pos.y<top || pos.y>300) return;
+      event.preventDefault(); root.focus({preventScroll:true});
+      const mode=pos.y>=bottom?'zoom':'pan';
+      timelineDrag={pointerId:event.pointerId,x:pos.x,mode,view:{...timelineView},anchor:(pos.x-left)/width};
+      root.setAttribute('data-dragging',mode); root.style.cursor=mode==='pan'?'grabbing':'ew-resize';
+      root.setPointerCapture(event.pointerId);
+    };
+    root.onpointermove=event=>{
+      const pos=timelinePosition(event);
+      if (!pos) return;
+      if (!timelineDrag) {
+        root.style.cursor=pos.x>=left && pos.x<=right && pos.y>=top && pos.y<=300 ? (pos.y>=bottom?'ew-resize':'grab') : '';
+        return;
+      }
+      if (timelineDrag.pointerId!==event.pointerId) return;
+      event.preventDefault();
+      const delta=pos.x-timelineDrag.x, count=timelineHistory.labels.length;
+      timelineView=timelineDrag.mode==='pan' ? ContinentalCharts.panWindow(timelineDrag.view,delta*466/width,count) :
+        ContinentalCharts.zoomWindow(timelineDrag.view,delta,timelineDrag.anchor,count);
+      drawChart(timelineHistory);
+    };
+    const end=event=>{ if (timelineDrag && timelineDrag.pointerId===event.pointerId) clearTimelineDrag(); };
+    root.onpointerup=end; root.onpointercancel=end; root.onlostpointercapture=end;
+    root.ondblclick=()=>resetTimelineView();
+    root.onkeydown=event=>{
+      if (!timelineHistory || !['+','=','-','_','Home','ArrowLeft','ArrowRight'].includes(event.key)) return;
+      event.preventDefault();
+      if (event.key==='Home') return resetTimelineView();
+      const count=timelineHistory.labels.length;
+      timelineView=event.key.startsWith('Arrow') ? ContinentalCharts.panWindow(timelineView,event.key==='ArrowLeft'?46.6:-46.6,count) :
+        ContinentalCharts.zoomWindow(timelineView,['+','='].includes(event.key)?60:-60,.5,count);
+      drawChart(timelineHistory);
+    };
   }
   function renderRuns(runs) {
     const body=$('run-rows'); body.replaceChildren();
@@ -406,13 +472,16 @@
     $('health').className='badge'+(!current || partial?' warn':'');
   }
   async function load() {
+    const request=++timelineRequest, requestedDays=days;
     try {
-      const urls=['/api/status',`/api/timeline?days=${days}`,'/api/runs'];
-      const [status,timeline,runs]=await Promise.all(urls.map(async url=>{
+      const urls=['/api/status',`/api/timeline?days=${requestedDays}`,'/api/runs',
+        requestedDays===1?'/api/timeline?days=1&hourly_history=1':'/api/timeline?days=90'];
+      const [status,timeline,runs,history]=await Promise.all(urls.map(async url=>{
         const response=await fetch(url,{cache:'no-store'});
         if(!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json();
       }));
+      if (request!==timelineRequest) return;
       $('error').style.display='none';
       timezone=status.timezone || timezone;
       const alertsAvailable=renderAlerts(status.alerts);
@@ -425,8 +494,22 @@
         $('active-events').textContent=events.active ?? '—';
         $('source-update').textContent='Fonte atualizada: '+dateText(run.coverage?.source_last_updated_at);
       }
-      drawChart(timeline); renderRuns(runs);
-      const unit=days===1?'hora':'dia';
+      clearTimelineDrag();
+      if (timelineHistory && timelineView && timelineHistory.days===history.days && timelineHistory.buckets && history.buckets) {
+        const span=timelineView.end-timelineView.start, end=history.labels.length-1;
+        let shift=history.buckets.indexOf(timelineHistory.buckets[0]);
+        if (shift<0) {
+          const dropped=timelineHistory.buckets.indexOf(history.buckets[0]);
+          shift=dropped<0?null:-dropped;
+        }
+        if (timelineView.end>=timelineHistory.labels.length-1-1e-6) timelineView={start:Math.max(0,end-span),end};
+        else if (shift!==null) timelineView=ContinentalCharts.panWindow({start:timelineView.start+shift,end:timelineView.end+shift},0,history.labels.length);
+        else timelineView=null;
+      } else timelineView=null;
+      timelineHistory=history;
+      if (timelineView) drawChart(history); else resetTimelineView();
+      renderRuns(runs);
+      const unit=requestedDays===1?'hora':'dia';
       const mean=values=>(values.reduce((total,value)=>total+value,0)/values.length).toFixed(2).replace('.',',');
       $('average').textContent=`Média no período: ${mean(timeline.anomalies)} anomalias/${unit} · ${mean(timeline.outages)} interrupções/${unit}`;
       $('updated').textContent='Painel atualizado: '+dateText(new Date().toISOString());
@@ -435,6 +518,7 @@
         $('error').style.display='block';
       }
     } catch (error) {
+      if (request!==timelineRequest) return;
       $('error').textContent='Falha ao atualizar o painel: '+error.message;
       $('error').style.display='block';
       $('health').textContent='Painel sem atualização'; $('health').className='badge warn';
@@ -485,6 +569,7 @@
   });
   document.querySelectorAll('[data-days]').forEach(button=>button.addEventListener('click',()=>{
     days=Number(button.dataset.days);
+    clearTimelineDrag(); timelineView=null; timelineHistory=null;
     document.querySelectorAll('[data-days]').forEach(item=>item.classList.toggle('active',item===button));
     load();
   }));
@@ -493,6 +578,7 @@
     $('error').style.display='block';
   } else {
     ContinentalCharts.init();
+    bindTimeline();
     EventDetails.init(() => timezone);
     load(); setInterval(load,60000); setInterval(refreshAlerts,5000);
   }
