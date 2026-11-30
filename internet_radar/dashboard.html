@@ -3,6 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#09111d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Blackout Radar">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/radar-192.png">
+  <script src="/web_push.js" defer></script>
   <title>Internet Radar · Tráfego por continente</title>
   <style>
     :root { color-scheme: dark; font: 15px/1.5 system-ui, -apple-system, Segoe UI, sans-serif;
@@ -237,11 +243,30 @@
       .continental-column + .continental-column::before { display: none; }
     }
   </style>
+  <style>
+    .notification-settings { padding: 14px 18px; margin: 14px 0 22px; }
+    .notification-settings summary { cursor: pointer; font-weight: 600; }
+    .notification-settings p { color: #a8bdca; font-size: .88rem; }
+    .notification-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .notification-actions a { color: #41d8cc; }
+  </style>
   <link rel="stylesheet" href="/target-mode/target-mode.css">
 </head>
 <body>
 <div class="shell">
   <header><div class="header-brand"><div class="brand"><svg class="brand-mark" viewBox="0 0 32 32" role="img" aria-labelledby="brand-service-status" data-service-state="checking" focusable="false" xmlns="http://www.w3.org/2000/svg"><title id="brand-service-status">Verificando serviço…</title><path class="brand-orbit" d="M25.9 6.1C23.45 3.25 19.7 1.37 15.74 1.21C11.78 1.05 7.68 2.64 4.82 5.58C1.97 8.51 0.44 12.72 0.74 16.8C1.04 20.88 3.16 24.74 6.29 27.16C9.43 29.59 13.51 30.55 17.22 29.95C13.46 29.99 9.85 28.46 7.34 25.97C4.82 23.48 3.39 20.07 3.3 16.67C3.21 13.26 4.44 9.88 6.7 7.33C8.96 4.78 12.24 3.09 15.77 2.8C19.3 2.51 23.05 3.65 25.9 6.1Z" fill="#41d8cc"/><path d="M18.5 2.5 8.8 16.8H15L12.8 29.5 24.5 13.8H17.4Z" fill="#ffdb45"/></svg><div>Blackout <span>Radar</span></div></div><time class="header-updated" id="header-updated" title="Data e hora do último ciclo de coleta registrado no sistema">Última atualização: aguardando coleta</time></div><span class="badge" id="health">Carregando…</span></header>
+  <details class="panel notification-settings" id="notification-settings">
+    <summary>Notificações no celular e no Windows</summary>
+    <p>Receba novos alertas neste dispositivo. O som do Web Push depende das configurações do aparelho. Para os três sons com repetição a cada minuto, use o cliente Windows.</p>
+    <div class="notification-actions">
+      <button id="push-toggle" type="button" disabled>Ativar neste dispositivo</button>
+      <button id="push-test" type="button" disabled>Enviar teste</button>
+      <a href="/downloads/BlackoutRadar.exe" download>Baixar cliente Windows 10/11</a>
+      <a href="/downloads/BlackoutRadar.exe.sha256">Verificar SHA-256</a>
+    </div>
+    <p id="push-feedback" role="status" aria-live="polite">Verificando compatibilidade…</p>
+  </details>
+
   <div id="error"></div>
   <section class="os-section" aria-label="Monitoramento por sistema operacional">
     <div class="section-head"><h2>Requisições Globais por Sistema Operacional: HTTP/HTTPS<button type="button" class="card-help-button" data-card-help="os" aria-label="Ajuda sobre requisições por sistema operacional" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><span class="muted" id="os-health">Aguardando coleta</span></div>

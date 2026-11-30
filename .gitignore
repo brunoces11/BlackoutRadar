@@ -15,3 +15,5 @@ internet_radar/data/
 internet_radar/logs/
 internet_radar/tzdata/
 internet_radar/tzdata-*.dist-info/
+internet_radar/downloads/
+internet_radar/windows_client/build/

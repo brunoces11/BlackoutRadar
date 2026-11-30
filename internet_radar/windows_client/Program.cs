@@ -1,0 +1,467 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Media;
+using System.Net;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace BlackoutRadar
+{
+    public class Notice
+    {
+        public long notification_id { get; set; }
+        public string source { get; set; }
+        public int level { get; set; }
+        public string created_at { get; set; }
+        public string title { get; set; }
+        public string body { get; set; }
+        public bool simulation { get; set; }
+        public bool Read { get; set; }
+    }
+    public class Feed
+    {
+        public int version { get; set; }
+        public long head { get; set; }
+        public long cursor { get; set; }
+        public bool bootstrap { get; set; }
+        public bool reset { get; set; }
+        public bool has_more { get; set; }
+        public List<Notice> items { get; set; }
+    }
+    public class ClientState
+    {
+        public bool Initialized { get; set; }
+        public long Cursor { get; set; }
+        public bool Enabled { get; set; }
+        public bool StartMinimized { get; set; }
+        public List<Notice> Notices { get; set; }
+        public ClientState() { Enabled = true; StartMinimized = true; Notices = new List<Notice>(); }
+    }
+    public class ClientModel
+    {
+        public ClientState State;
+        readonly Dictionary<long, double> lastPlayed = new Dictionary<long, double>();
+        public ClientModel(ClientState state) { State = state; }
+        public bool Apply(Feed feed)
+        {
+            // Validate the complete page before advancing a durable cursor.
+            if (feed == null || feed.version != 1 || feed.items == null || feed.items.Count > 100 ||
+                feed.head < 0 || feed.cursor < 0 || feed.cursor > feed.head ||
+                (!State.Initialized && !feed.bootstrap) ||
+                feed.has_more != (feed.cursor < feed.head) ||
+                (State.Initialized && !feed.reset && feed.bootstrap) ||
+                (State.Initialized && !feed.reset && feed.cursor < State.Cursor))
+                throw new InvalidDataException("Resposta incompatível do servidor.");
+            long previous = 0;
+            foreach (Notice notice in feed.items)
+            {
+                DateTimeOffset when;
+                if (notice.notification_id <= previous || notice.notification_id > feed.cursor ||
+                    (State.Initialized && !feed.bootstrap && notice.notification_id <= State.Cursor) ||
+                    (notice.source != "outage" && notice.source != "os") ||
+                    (notice.level != 1 && notice.level != 2) || String.IsNullOrWhiteSpace(notice.title) ||
+                    notice.title.Length > 512 || notice.body == null || notice.body.Length > 2048 ||
+                    !DateTimeOffset.TryParse(notice.created_at, CultureInfo.InvariantCulture, DateTimeStyles.None, out when))
+                    throw new InvalidDataException("Alerta incompatível do servidor.");
+                previous = notice.notification_id;
+            }
+            if (!feed.bootstrap && feed.cursor != (feed.items.Count == 0 ? State.Cursor : previous))
+                throw new InvalidDataException("Cursor incompleto.");
+            bool changed = !State.Initialized || feed.cursor != State.Cursor || feed.reset;
+            if (feed.reset) { foreach (Notice notice in State.Notices) notice.Read = true; lastPlayed.Clear(); }
+            foreach (Notice notice in feed.items)
+            {
+                if (State.Notices.Any(n => n.notification_id == notice.notification_id)) continue;
+                notice.Read = !State.Initialized || feed.bootstrap;
+                State.Notices.Add(notice);
+                changed = true;
+            }
+            State.Initialized = true;
+            State.Cursor = feed.cursor;
+            // Keep every unread alert; bound only the already-read history.
+            HashSet<long> keep = new HashSet<long>(State.Notices.Where(n => n.Read)
+                .OrderByDescending(n => n.notification_id).Take(1000).Select(n => n.notification_id));
+            State.Notices.RemoveAll(n => n.Read && !keep.Contains(n.notification_id));
+            return changed;
+        }
+        public List<Notice> Due(double seconds)
+        {
+            return State.Enabled ? State.Notices.Where(n => !n.Read &&
+                (!lastPlayed.ContainsKey(n.notification_id) || seconds - lastPlayed[n.notification_id] >= 60))
+                .OrderBy(n => n.notification_id).ToList() : new List<Notice>();
+        }
+        public void Played(long id, double seconds) { lastPlayed[id] = seconds; }
+        public void Read(IEnumerable<long> ids)
+        {
+            HashSet<long> seen = new HashSet<long>(ids);
+            foreach (Notice notice in State.Notices) if (seen.Contains(notice.notification_id)) notice.Read = true;
+        }
+        public static string Sound(Notice notice)
+        {
+            return notice.source == "outage" ? "apito_04_subida.wav" :
+                notice.level == 2 ? "apito_09_harmonico.wav" : "apito_03_grave.wav";
+        }
+    }
+    public static class StateFile
+    {
+        public static JavaScriptSerializer Json { get { return new JavaScriptSerializer { MaxJsonLength = 4000000 }; } }
+        public static ClientState Load(string path)
+        {
+            foreach (string candidate in new string[] { path, path + ".bak" })
+            {
+                try
+                {
+                    if (!File.Exists(candidate)) continue;
+                    ClientState state = Json.Deserialize<ClientState>(File.ReadAllText(candidate, Encoding.UTF8));
+                    if (state != null && state.Notices != null && state.Cursor >= 0 &&
+                        state.Notices.All(n => n != null && n.notification_id > 0 && n.title != null && n.body != null &&
+                            (n.source == "outage" || n.source == "os") && (n.level == 1 || n.level == 2))) return state;
+                }
+                catch (Exception) { }
+            }
+            return new ClientState();
+        }
+        public static void Save(string path, ClientState state)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string pending = path + ".tmp";
+            File.WriteAllText(pending, Json.Serialize(state), new UTF8Encoding(false));
+            if (File.Exists(path)) File.Replace(pending, path, path + ".bak");
+            else File.Move(pending, path);
+        }
+    }
+    public static class Transport
+    {
+        public const string Site = "https://radar.criativai.site";
+        public static Feed Fetch(bool initialized, long cursor)
+        {
+            string url = Site + "/api/notifications/feed" + (initialized ? "?after=" + cursor.ToString(CultureInfo.InvariantCulture) : "");
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+            request.Timeout = 10000;
+            request.ReadWriteTimeout = 10000;
+            request.AllowAutoRedirect = false;
+            request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            request.UserAgent = "BlackoutRadar-Windows/1.0";
+            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+            {
+                if (response.StatusCode != HttpStatusCode.OK) throw new IOException("Servidor indisponível.");
+                using (Stream input = response.GetResponseStream())
+                using (MemoryStream bytes = new MemoryStream())
+                {
+                    byte[] buffer = new byte[8192];
+                    int length;
+                    while ((length = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        if (bytes.Length + length > 2000000) throw new InvalidDataException("Resposta muito grande.");
+                        bytes.Write(buffer, 0, length);
+                    }
+                    return StateFile.Json.Deserialize<Feed>(Encoding.UTF8.GetString(bytes.ToArray()));
+                }
+            }
+        }
+    }
+    // Native notification-area API permits suppressing the OS beep. Only Radar's WAV is played.
+    public sealed class Tray : IDisposable
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct Data
+        {
+            public int cbSize; public IntPtr hWnd; public uint uID, uFlags, uCallbackMessage;
+            public IntPtr hIcon;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string szTip;
+            public uint dwState, dwStateMask;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string szInfo;
+            public uint uTimeout;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string szInfoTitle;
+            public uint dwInfoFlags; public Guid guidItem; public IntPtr hBalloonIcon;
+        }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIcon(uint message, ref Data data);
+        public const int Callback = 0x8001;
+        public bool Added { get; private set; }
+        Data data;
+        readonly Icon icon;
+        public Tray(IntPtr window)
+        {
+            using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("radar.ico"))
+            using (Icon source = new Icon(stream)) icon = (Icon)source.Clone();
+            data = new Data { cbSize = Marshal.SizeOf(typeof(Data)), hWnd = window, uID = 1,
+                uFlags = 1 | 2 | 4, uCallbackMessage = Callback, hIcon = icon.Handle, szTip = "Blackout Radar" };
+            Add();
+        }
+        public void Add() { Added = Shell_NotifyIcon(0, ref data); }
+        public bool Notify(string title, string body)
+        {
+            data.uFlags = 0x10;
+            data.szInfoTitle = title.Length > 63 ? title.Substring(0, 63) : title;
+            data.szInfo = body.Length > 255 ? body.Substring(0, 255) : body;
+            data.dwInfoFlags = 1 | 0x10; // NIIF_INFO | NIIF_NOSOUND
+            data.uTimeout = 10000;
+            bool result = Shell_NotifyIcon(1, ref data);
+            data.uFlags = 1 | 2 | 4;
+            return result;
+        }
+        public void Dispose() { Shell_NotifyIcon(2, ref data); icon.Dispose(); }
+    }
+    public sealed class RadarForm : Form
+    {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessage(string message);
+        readonly uint taskbarCreated = RegisterWindowMessage("TaskbarCreated");
+        readonly object gate = new object();
+        readonly ClientModel model;
+        readonly string statePath;
+        readonly ManualResetEvent stopped = new ManualResetEvent(false);
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        readonly HashSet<long> announced = new HashSet<long>();
+        readonly Label status = new Label { AutoSize = true, Text = "Conectando à VPS…" };
+        readonly CheckBox enabled = new CheckBox { AutoSize = true, Text = "Notificações e sons" };
+        readonly CheckBox startup = new CheckBox { AutoSize = true, Text = "Iniciar com Windows" };
+        readonly CheckBox minimized = new CheckBox { AutoSize = true, Text = "Iniciar minimizado" };
+        readonly ListView list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = true, HideSelection = false };
+        readonly TextBox details = new TextBox { Dock = DockStyle.Bottom, Height = 100, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
+        readonly ContextMenuStrip menu = new ContextMenuStrip();
+        readonly EventWaitHandle showEvent;
+        Tray tray;
+        SoundPlayer player;
+        bool exiting, rebuilding, forceVisible, updatingStartup;
+        public bool Connected { get; private set; }
+        public bool TrayAdded { get { return tray != null && tray.Added; } }
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        public RadarForm(string path, EventWaitHandle show)
+        {
+            statePath = path; showEvent = show;
+            model = new ClientModel(StateFile.Load(path));
+            Text = "Blackout Radar"; Size = new Size(820, 520); MinimumSize = new Size(660, 420);
+            Font = new Font("Segoe UI", 9); StartPosition = FormStartPosition.CenterScreen;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("radar.ico"))
+            using (Icon source = new Icon(stream)) Icon = (Icon)source.Clone();
+            FlowLayoutPanel top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 116, Padding = new Padding(10), AutoScroll = true };
+            Label title = new Label { Text = "Blackout Radar", Font = new Font(Font, FontStyle.Bold), AutoSize = true };
+            top.Controls.Add(title); top.SetFlowBreak(title, true);
+            top.Controls.Add(status); top.SetFlowBreak(status, true);
+            enabled.Checked = model.State.Enabled; minimized.Checked = model.State.StartMinimized;
+            startup.Checked = StartupEnabled();
+            top.Controls.Add(enabled); top.Controls.Add(startup); top.Controls.Add(minimized); top.SetFlowBreak(minimized, true);
+            Button read = new Button { Text = "Marcar selecionadas como lidas", AutoSize = true };
+            Button all = new Button { Text = "Marcar todas como lidas", AutoSize = true };
+            Button open = new Button { Text = "Abrir painel", AutoSize = true };
+            read.Click += delegate { MarkRead(false); }; all.Click += delegate { MarkRead(true); };
+            open.Click += delegate { Process.Start(new ProcessStartInfo(Transport.Site) { UseShellExecute = true }); };
+            top.Controls.Add(read); top.Controls.Add(all); top.Controls.Add(open);
+            list.Columns.Add("ID", 65); list.Columns.Add("Recebida / emitida", 145); list.Columns.Add("Alerta", 420); list.Columns.Add("Leitura", 85);
+            list.SelectedIndexChanged += delegate { ShowDetails(); };
+            Controls.Add(list); Controls.Add(details); Controls.Add(top);
+            enabled.CheckedChanged += delegate { lock (gate) { model.State.Enabled = enabled.Checked; Save(); } if (!enabled.Checked) StopSound(); RefreshRows(); };
+            minimized.CheckedChanged += delegate { lock (gate) { model.State.StartMinimized = minimized.Checked; Save(); } };
+            startup.CheckedChanged += delegate { ChangeStartup(); };
+            menu.Items.Add("Abrir Blackout Radar", null, delegate { ShowRadar(); });
+            menu.Items.Add("Marcar todas como lidas", null, delegate { MarkRead(true); });
+            ToolStripMenuItem enableMenu = new ToolStripMenuItem("Notificações e sons") { CheckOnClick = true, Checked = enabled.Checked };
+            enableMenu.Click += delegate { enabled.Checked = enableMenu.Checked; };
+            ToolStripMenuItem startupMenu = new ToolStripMenuItem("Iniciar com Windows") { CheckOnClick = true, Checked = startup.Checked };
+            startupMenu.Click += delegate { startup.Checked = startupMenu.Checked; };
+            ToolStripMenuItem minimizedMenu = new ToolStripMenuItem("Iniciar minimizado") { CheckOnClick = true, Checked = minimized.Checked };
+            minimizedMenu.Click += delegate { minimized.Checked = minimizedMenu.Checked; };
+            menu.Items.Add(enableMenu); menu.Items.Add(startupMenu); menu.Items.Add(minimizedMenu);
+            menu.Items.Add(new ToolStripSeparator()); menu.Items.Add("Sair", null, delegate { ExitRadar(); });
+            menu.Opening += delegate { enableMenu.Checked = enabled.Checked; startupMenu.Checked = startup.Checked; minimizedMenu.Checked = minimized.Checked; };
+            FormClosing += delegate(object sender, FormClosingEventArgs args) {
+                if (!exiting && args.CloseReason == CloseReason.UserClosing) { args.Cancel = true; Hide(); }
+            };
+            FormClosed += delegate { stopped.Set(); StopSound(); if (tray != null) tray.Dispose(); };
+            // Create the handle before worker callbacks, even when the form stays hidden.
+            IntPtr handle = Handle;
+            tray = new Tray(handle);
+            new Thread(FetchLoop) { IsBackground = true, Name = "radar-fetch" }.Start();
+            new Thread(PlayLoop) { IsBackground = true, Name = "radar-audio" }.Start();
+            System.Windows.Forms.Timer signals = new System.Windows.Forms.Timer { Interval = 500 };
+            signals.Tick += delegate { if (showEvent != null && showEvent.WaitOne(0)) ShowRadar(); };
+            signals.Start();
+            RefreshRows();
+        }
+        protected override void SetVisibleCore(bool value) { base.SetVisibleCore(value && (forceVisible || model == null || !model.State.StartMinimized)); }
+        public void ShowRadar() { forceVisible = true; try { Show(); } finally { forceVisible = false; } WindowState = FormWindowState.Normal; Activate(); }
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == taskbarCreated && tray != null) tray.Add();
+            if (message.Msg == Tray.Callback)
+            {
+                int kind = message.LParam.ToInt32();
+                if (kind == 0x202 || kind == 0x203 || kind == 0x405) ShowRadar();
+                if (kind == 0x205) menu.Show(Cursor.Position);
+            }
+            base.WndProc(ref message);
+        }
+        bool StartupEnabled()
+        {
+            try { using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKey))
+                return key != null && key.GetValue("BlackoutRadar") != null; }
+            catch (Exception) { return false; }
+        }
+        void ChangeStartup()
+        {
+            if (updatingStartup) return;
+            try {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    if (startup.Checked) key.SetValue("BlackoutRadar", "\"" + Application.ExecutablePath + "\"");
+                    else key.DeleteValue("BlackoutRadar", false);
+                }
+            } catch (Exception) { updatingStartup = true; startup.Checked = StartupEnabled(); updatingStartup = false; status.Text = "Não foi possível alterar o início com Windows."; }
+        }
+        void Save()
+        {
+            try { StateFile.Save(statePath, model.State); }
+            catch (Exception) { UI(delegate { status.Text = "Não foi possível salvar as preferências e a leitura dos alertas."; }); }
+        }
+        void UI(Action action) { if (!stopped.WaitOne(0) && !IsDisposed) { try { BeginInvoke(action); } catch (InvalidOperationException) { } } }
+        void StopSound() { SoundPlayer current = player; if (current != null) { try { current.Stop(); } catch (Exception) { } } }
+        void MarkRead(bool all)
+        {
+            List<long> ids;
+            lock (gate)
+            {
+                ids = all ? model.State.Notices.Select(n => n.notification_id).ToList() :
+                    list.SelectedItems.Cast<ListViewItem>().Select(i => (long)i.Tag).ToList();
+                model.Read(ids); Save();
+            }
+            StopSound(); RefreshRows();
+        }
+        void RefreshRows()
+        {
+            List<long> selected = list.SelectedItems.Cast<ListViewItem>().Select(i => (long)i.Tag).ToList();
+            rebuilding = true; list.BeginUpdate(); list.Items.Clear();
+            lock (gate)
+                foreach (Notice notice in model.State.Notices.OrderByDescending(n => n.notification_id))
+                {
+                    DateTimeOffset when; DateTimeOffset.TryParse(notice.created_at, out when);
+                    ListViewItem item = new ListViewItem(notice.notification_id.ToString()) { Tag = notice.notification_id };
+                    item.SubItems.Add(when.ToLocalTime().ToString("dd/MM HH:mm:ss")); item.SubItems.Add(notice.title);
+                    item.SubItems.Add(notice.Read ? "Lida" : "Pendente");
+                    item.ForeColor = notice.Read ? Color.DimGray : Color.DarkRed;
+                    list.Items.Add(item); item.Selected = selected.Contains(notice.notification_id);
+                }
+            list.EndUpdate(); rebuilding = false; ShowDetails();
+        }
+        void ShowDetails()
+        {
+            if (rebuilding || list.SelectedItems.Count == 0) { if (!rebuilding) details.Text = "Selecione uma notificação para ver os detalhes. Fechar a janela mantém o Radar na bandeja."; return; }
+            long id = (long)list.SelectedItems[0].Tag;
+            lock (gate)
+            {
+                Notice notice = model.State.Notices.FirstOrDefault(n => n.notification_id == id);
+                if (notice != null) details.Text = notice.title + Environment.NewLine + notice.body + Environment.NewLine +
+                    "Alerta #" + notice.notification_id + " · " + notice.created_at + Environment.NewLine +
+                    (notice.Read ? "Lida neste computador." : "Som repetido a cada minuto até marcar como lida neste computador.");
+            }
+        }
+        void FetchLoop()
+        {
+            int backoff = 10;
+            while (!stopped.WaitOne(0))
+            {
+                int delay;
+                try
+                {
+                    bool initialized; long cursor;
+                    lock (gate) { initialized = model.State.Initialized; cursor = model.State.Cursor; }
+                    Feed feed = Transport.Fetch(initialized, cursor);
+                    if (stopped.WaitOne(0)) break;
+                    lock (gate) { if (model.Apply(feed)) Save(); }
+                    Connected = true; backoff = 10;
+                    UI(delegate { status.Text = "Conectado à VPS · última consulta: " + DateTime.Now.ToString("HH:mm:ss"); RefreshRows(); });
+                    delay = feed.has_more ? 0 : 10000;
+                }
+                catch (Exception)
+                {
+                    UI(delegate { status.Text = "Sem conexão com a VPS. Nova tentativa automática; alertas pendentes preservados."; });
+                    delay = backoff * 1000; backoff = Math.Min(60, backoff * 2);
+                }
+                stopped.WaitOne(delay);
+            }
+        }
+        void PlayLoop()
+        {
+            while (!stopped.WaitOne(0))
+            {
+                List<Notice> due;
+                lock (gate) due = model.Due(clock.Elapsed.TotalSeconds);
+                foreach (Notice notice in due)
+                {
+                    if (stopped.WaitOne(0)) break;
+                    lock (gate) if (notice.Read || !model.State.Enabled) continue;
+                    if (announced.Add(notice.notification_id))
+                        UI(delegate { if (!notice.Read && enabled.Checked) tray.Notify(notice.title, notice.body); });
+                    try
+                    {
+                        using (Stream sound = Assembly.GetExecutingAssembly().GetManifestResourceStream(ClientModel.Sound(notice)))
+                        using (SoundPlayer audio = new SoundPlayer(sound))
+                        {
+                            player = audio; audio.Load();
+                            lock (gate) { if (notice.Read || !model.State.Enabled) continue; }
+                            audio.PlaySync();
+                        }
+                        lock (gate) model.Played(notice.notification_id, clock.Elapsed.TotalSeconds);
+                    }
+                    catch (Exception) { lock (gate) model.Played(notice.notification_id, clock.Elapsed.TotalSeconds); UI(delegate { status.Text = "Falha ao reproduzir som. Confira o dispositivo de áudio do Windows."; }); }
+                    finally { player = null; }
+                    if (stopped.WaitOne(500)) break;
+                }
+                stopped.WaitOne(500);
+            }
+        }
+        public void ExitRadar() { exiting = true; stopped.Set(); StopSound(); Close(); }
+    }
+    static class Program
+    {
+        [STAThread]
+        public static void Main(string[] args)
+        {
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            bool smoke = args.Length == 2 && args[0] == "--smoke-test";
+            string suffix = smoke ? Guid.NewGuid().ToString("N") : "main";
+            bool created;
+            using (Mutex single = new Mutex(true, "Local\\BlackoutRadarClient_" + suffix, out created))
+            using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\BlackoutRadarShow_" + suffix))
+            {
+                if (!created) { show.Set(); return; }
+                string statePath = smoke ? Path.Combine(Path.GetTempPath(), "radar-smoke-" + suffix, "client.json") :
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BlackoutRadar", "client.json");
+                try
+                {
+                    using (RadarForm form = new RadarForm(statePath, show))
+                    {
+                        if (smoke)
+                        {
+                            System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 15000 };
+                            timer.Tick += delegate {
+                                timer.Stop();
+                                File.WriteAllText(args[1], StateFile.Json.Serialize(new { connected = form.Connected, tray = form.TrayAdded }), Encoding.UTF8);
+                                form.ExitRadar();
+                            };
+                            timer.Start();
+                        }
+                        Application.Run(form);
+                    }
+                }
+                catch (Exception)
+                {
+                    if (smoke) File.WriteAllText(args[1], "{\"startup_error\":true}");
+                    else MessageBox.Show("Não foi possível iniciar o Blackout Radar. Verifique as permissões da pasta do usuário.", "Blackout Radar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                finally { single.ReleaseMutex(); }
+            }
+        }
+    }
+}

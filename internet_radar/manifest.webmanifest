@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Blackout Radar",
+  "short_name": "Blackout Radar",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#09111d",
+  "theme_color": "#09111d",
+  "icons": [
+    { "src": "/icons/radar-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icons/radar-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

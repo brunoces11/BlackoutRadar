@@ -1,6 +1,6 @@
 """Cloudflare Radar traffic monitoring and interruption alerts.
 
-All calculations and timestamps use UTC; no third-party Python packages are needed.
+All calculations and timestamps use UTC. Web Push uses pywebpush.
 """
 
 from __future__ import annotations
@@ -33,6 +33,8 @@ import continental_monitor
 import country_monitor
 import event_details
 from push_notifications import PushNotifications, PushSettings
+from notification_feed import notification_page
+import web_push
 
 
 UTC = timezone.utc
@@ -41,7 +43,7 @@ DAY = timedelta(days=1)
 ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT.parent
 BASE_URL = "https://api.cloudflare.com/client/v4"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 METHOD_VERSION = "RADAR_CONTINENTS_V1"
 INCIDENCE_HISTORY_DAYS = 365
 STOP = False
@@ -137,7 +139,7 @@ def connect(path: Path) -> sqlite3.Connection:
         );
     """)
     versions = [row[0] for row in conn.execute("SELECT version FROM schema_meta")]
-    if versions and versions not in ([1], [2], [3], [SCHEMA_VERSION]):
+    if versions and versions not in ([1], [2], [3], [4], [SCHEMA_VERSION]):
         raise RuntimeError("Versao de schema desconhecida; banco preservado sem migracao")
     os_monitor.initialize(conn)
     continental_monitor.initialize(conn)
@@ -166,6 +168,7 @@ def connect(path: Path) -> sqlite3.Connection:
             SELECT 'outage',outage_id,1,alerted_at,acknowledged_at FROM outage_alerts
             WHERE alerted_at IS NOT NULL ORDER BY alerted_at,rowid""")
         PushSettings.initialize(conn)
+        web_push.initialize(conn)
         if not versions:
             conn.execute("INSERT INTO schema_meta(version) VALUES (?)", (SCHEMA_VERSION,))
         elif versions != [SCHEMA_VERSION]:
@@ -825,10 +828,38 @@ def dashboard_runs(conn: sqlite3.Connection) -> list[dict]:
 
 
 def dashboard_handler(db_path: Path, interval: int, tz_name: str,
-                      sound: AlertSound | None = None, push_settings: PushSettings | None = None):
+                      sound: AlertSound | None = None, push_settings: PushSettings | None = None,
+                      web_push_service=None):
     push_settings = push_settings or PushSettings(db_path, config_value)
+    web_push_service = web_push_service or web_push.WebPushService(db_path, config_value)
 
     class Handler(BaseHTTPRequestHandler):
+        def _push_post(self):
+            expected = (config_value("RADAR_PUBLIC_URL") or f"http://127.0.0.1:{self.server.server_port}").rstrip("/")
+            if (self.headers.get("Origin") != expected
+                    or self.headers.get("X-Requested-With") != "blackout-radar"):
+                return self._error(403, "Requisição não autorizada")
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 8192 or self.headers.get_content_type() != "application/json":
+                    return self._error(400, "Inscrição inválida")
+                self.connection.settimeout(10)
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict):
+                    raise ValueError("Inscrição inválida")
+                token = data.get("token")
+                if self.path == "/api/push/subscribe":
+                    payload = web_push_service.subscribe(token, data.get("subscription"))
+                elif self.path == "/api/push/unsubscribe":
+                    payload = web_push_service.unsubscribe(token)
+                else:
+                    payload = web_push_service.test(token)
+                self._json(200, payload)
+            except (ValueError, TypeError):
+                self._error(400, "Inscrição inválida. Reative ou aguarde 30 segundos entre testes.")
+            except (OSError, sqlite3.Error):
+                self._error(503, "Notificações temporariamente indisponíveis")
+
         def _local_admin(self):
             port = self.server.server_port
             return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
@@ -856,6 +887,8 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                 self._error(502, "Falha na operacao. Verifique as credenciais e a conexao com o provedor.")
 
         def do_POST(self):
+            if self.path in ("/api/push/subscribe", "/api/push/unsubscribe", "/api/push/test"):
+                return self._push_post()
             if self.path in ("/api/adm/notifications", "/api/adm/notifications/test"):
                 return self._admin_post()
             if self.path not in ("/api/alerts/acknowledge", "/api/alerts/os/acknowledge", "/api/alerts/simulate"):
@@ -903,7 +936,48 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
         def do_GET(self):
             parsed = urllib.parse.urlsplit(self.path)
             try:
-                if parsed.path == "/":
+                static = {"/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+                          "/web_push.js": ("web_push.js", "text/javascript; charset=utf-8"),
+                          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+                          "/icons/radar-192.png": ("icons/radar-192.png", "image/png"),
+                          "/icons/radar-512.png": ("icons/radar-512.png", "image/png")}
+                if parsed.path == "/api/push/status":
+                    return self._json(200, web_push_service.status())
+                elif parsed.path == "/api/notifications/feed":
+                    query = urllib.parse.parse_qs(parsed.query)
+                    try:
+                        after = int(query["after"][0]) if "after" in query else None
+                        limit = int(query.get("limit", ["100"])[0])
+                        with closing(sqlite3.connect(db_path, timeout=5)) as conn:
+                            conn.row_factory = sqlite3.Row
+                            conn.execute("BEGIN")
+                            payload = notification_page(conn, after, limit)
+                        return self._json(200, payload)
+                    except ValueError:
+                        return self._error(400, "Cursor ou limite inválido")
+                elif parsed.path in ("/downloads/BlackoutRadar.exe", "/downloads/BlackoutRadar.exe.sha256"):
+                    path = path_setting("RADAR_WINDOWS_CLIENT_PATH", ROOT / "downloads" / "BlackoutRadar.exe")
+                    if not path.is_file():
+                        return self._error(404, "Cliente Windows ainda não publicado")
+                    body = path.read_bytes()
+                    content_type = "application/octet-stream"
+                    if parsed.path.endswith(".sha256"):
+                        body = (hashlib.sha256(body).hexdigest() + "  BlackoutRadar.exe\n").encode()
+                        content_type = "text/plain; charset=utf-8"
+                    else:
+                        self.send_response(200)
+                        self.send_header("Content-Type", content_type)
+                        self.send_header("Content-Length", str(len(body)))
+                        self.send_header("Content-Disposition", 'attachment; filename="BlackoutRadar.exe"')
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header("Cache-Control", "no-cache")
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                elif parsed.path in static:
+                    filename, content_type = static[parsed.path]
+                    body = (ROOT / filename).read_bytes()
+                elif parsed.path == "/":
                     body = (ROOT / "dashboard.html").read_bytes()
                     content_type = "text/html; charset=utf-8"
                 elif parsed.path in ("/adm", "/adm/", "/api/adm/notifications"):
@@ -978,7 +1052,8 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Content-Security-Policy", "default-src 'none'; "
                                  "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-                                 "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+                                 "connect-src 'self'; worker-src 'self'; manifest-src 'self'; img-src 'self' data:; "
+                                 "base-uri 'none'; frame-ancestors 'none'")
                 self.end_headers()
                 self.wfile.write(body)
             except (OSError, sqlite3.Error, ValueError, ZoneInfoNotFoundError):
@@ -994,6 +1069,7 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(body)
 
@@ -1060,6 +1136,8 @@ def main() -> int:
             conn.close()
     push = None
     push_settings = PushSettings(db_path, config_value)
+    browser_push = web_push.WebPushService(db_path, config_value)
+    browser_push.start()
     try:
         push = PushNotifications(db_path, settings=push_settings)
         push.start()
@@ -1078,7 +1156,7 @@ def main() -> int:
         try:
             server = ThreadingHTTPServer(
                 ("127.0.0.1", args.dashboard_port),
-                dashboard_handler(db_path, args.interval, args.display_timezone, sound, push_settings),
+                dashboard_handler(db_path, args.interval, args.display_timezone, sound, push_settings, browser_push),
             )
             threading.Thread(target=server.serve_forever, daemon=True).start()
             print(f"Dashboard: http://127.0.0.1:{args.dashboard_port}", flush=True)
@@ -1099,6 +1177,7 @@ def main() -> int:
             while not STOP and time.time() < next_start:
                 time.sleep(min(1, next_start - time.time()))
     finally:
+        browser_push.stop()
         if push is not None:
             push.stop()
         if sound is not None:
