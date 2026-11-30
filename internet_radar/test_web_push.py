@@ -20,7 +20,7 @@ import http_ece
 import radar
 import os_monitor
 from notification_feed import notification_page
-from web_push import WebPushService, token_hash, validated_subscription
+from web_push import TestRateLimitError, WebPushService, token_hash, validated_subscription
 
 
 def encode(value):
@@ -134,17 +134,31 @@ class WebPushTests(unittest.TestCase):
     def test_endpoint_ssrf_and_invalid_keys_are_rejected(self):
         for endpoint in ("http://fcm.googleapis.com/send", "https://127.0.0.1/", "https://169.254.169.254/",
                          "https://fcm.googleapis.com.evil.test/", "https://user@fcm.googleapis.com/send",
-                         "https://fcm.googleapis.com:444/send", "https://evil.test/notify.windows.com"):
+                         "https://fcm.googleapis.com:444/send", "https://evil.test/notify.windows.com",
+                         "http://jmt17.google.com/fcm/send/test", "https://jmt17.google.com.evil.test/send",
+                         "https://evil.jmt17.google.com/send", "https://google.com/send",
+                         "https://user@jmt17.google.com/send", "https://jmt17.google.com:444/send"):
             with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
                 validated_subscription({**self.subscription, "endpoint": endpoint})
         with self.assertRaises(ValueError):
             validated_subscription({**self.subscription, "keys": {"auth": encode(b"a" * 16), "p256dh": encode(b"b" * 65)}})
 
+    def test_thorium_subscription_preserves_exact_google_endpoint(self):
+        subscription = {**self.subscription, "endpoint": "https://jmt17.google.com/fcm/send/test"}
+        self.service.subscribe(self.token, subscription)
+        self.assertEqual(json.loads(self.rows()[0]["subscription_json"]), subscription)
+
+    def test_unregistered_device_is_not_reported_as_test_cooldown(self):
+        with self.assertRaises(ValueError) as error:
+            self.service.test(self.token)
+        self.assertNotIsInstance(error.exception, TestRateLimitError)
+        self.assertEqual(self.rows(), [])
+
     def test_test_notification_is_private_rate_limited_and_does_not_advance_real_queue(self):
         self.service.subscribe(self.token, self.subscription)
         alert = self.outage()
         self.service.test(self.token)
-        with self.assertRaises(ValueError): self.service.test(self.token)
+        with self.assertRaises(TestRateLimitError): self.service.test(self.token)
         with patch.object(self.service, "_send", return_value=SimpleNamespace(status_code=201)) as send:
             self.service.deliver(self.rows()[0])
         self.assertEqual(send.call_args.args[1]["notification_id"], "test")
@@ -162,15 +176,23 @@ class WebPushTests(unittest.TestCase):
             response._content = b""
             return response
         payload = {"notification_id": 42, "title": "Teste de criptografia"}
-        with patch("requests.Session.send", send):
-            response = self.service._send(self.subscription, payload)
-        self.assertEqual(response.status_code, 201)
-        request, options = captured[0]
-        self.assertFalse(options["allow_redirects"])
-        self.assertEqual(request.headers["Content-Encoding"], "aes128gcm")
-        self.assertTrue(request.headers["Authorization"].startswith("vapid "))
-        plain = http_ece.decrypt(request.body, private_key=self.receiver, auth_secret=self.auth, version="aes128gcm")
-        self.assertEqual(json.loads(plain), payload)
+        for host in ("fcm.googleapis.com", "jmt17.google.com"):
+            with self.subTest(host=host):
+                subscription = {**self.subscription, "endpoint": f"https://{host}/fcm/send/test"}
+                with patch("requests.Session.send", send):
+                    response = self.service._send(subscription, payload)
+                self.assertEqual(response.status_code, 201)
+                request, options = captured[-1]
+                self.assertEqual(request.url, subscription["endpoint"])
+                self.assertFalse(options["allow_redirects"])
+                self.assertEqual(request.headers["Content-Encoding"], "aes128gcm")
+                authorization = request.headers["Authorization"]
+                self.assertTrue(authorization.startswith("vapid "))
+                claims = authorization.split("t=", 1)[1].split(".")[1]
+                self.assertEqual(json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))["aud"],
+                                 f"https://{host}")
+                plain = http_ece.decrypt(request.body, private_key=self.receiver, auth_secret=self.auth, version="aes128gcm")
+                self.assertEqual(json.loads(plain), payload)
 
     def test_restore_resets_cursor_without_sending_old_events(self):
         self.outage()
@@ -210,6 +232,37 @@ class WebPushTests(unittest.TestCase):
             with self.assertRaises(HTTPError) as error: urlopen(base + "/api/notifications/feed?" + query)
             self.assertEqual(error.exception.code, 400)
             error.exception.close()
+
+    def test_http_distinguishes_subscription_errors_from_test_cooldown(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), radar.dashboard_handler(
+            self.path, 900, "America/Sao_Paulo", web_push_service=self.service))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = "http://127.0.0.1:" + str(server.server_port)
+        headers = {"Content-Type": "application/json", "X-Requested-With": "blackout-radar", "Origin": base}
+
+        def post(action, **values):
+            return urlopen(Request(base + "/api/push/" + action,
+                                   data=json.dumps({"token": self.token, **values}).encode(), headers=headers))
+
+        with patch.object(radar, "config_value", return_value=None):
+            for action, values in (("subscribe", {"subscription": {**self.subscription, "endpoint": "https://evil.test/"}}),
+                                   ("test", {})):
+                with self.subTest(action=action), self.assertRaises(HTTPError) as error:
+                    post(action, **values)
+                with error.exception as response:
+                    self.assertEqual(response.code, 400)
+                    self.assertIn("Inscrição inválida", json.load(response)["error"])
+            with post("subscribe", subscription={**self.subscription, "endpoint": "https://jmt17.google.com/fcm/send/test"}) as response:
+                self.assertTrue(json.load(response)["subscribed"])
+            with post("test") as response:
+                self.assertTrue(json.load(response)["queued"])
+            with self.assertRaises(HTTPError) as error:
+                post("test")
+            with error.exception as response:
+                self.assertEqual(response.code, 429)
+                self.assertEqual(json.load(response)["error"], "Aguarde 30 segundos entre testes neste dispositivo.")
 
 
 if __name__ == "__main__":

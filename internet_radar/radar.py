@@ -855,8 +855,10 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                 else:
                     payload = web_push_service.test(token)
                 self._json(200, payload)
+            except web_push.TestRateLimitError:
+                self._error(429, "Aguarde 30 segundos entre testes neste dispositivo.")
             except (ValueError, TypeError):
-                self._error(400, "Inscrição inválida. Reative ou aguarde 30 segundos entre testes.")
+                self._error(400, "Inscrição inválida. Reative as notificações neste dispositivo.")
             except (OSError, sqlite3.Error):
                 self._error(503, "Notificações temporariamente indisponíveis")
 

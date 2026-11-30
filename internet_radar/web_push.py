@@ -16,6 +16,10 @@ from urllib.parse import urlsplit
 from notification_feed import notification_page
 
 
+class TestRateLimitError(ValueError):
+    """A registered device requested another test before its cooldown ended."""
+
+
 def initialize(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS web_push_subscriptions (
         token_hash TEXT PRIMARY KEY, endpoint_hash TEXT NOT NULL UNIQUE,
@@ -40,7 +44,8 @@ def validated_subscription(data):
         raise ValueError("Endpoint inválido")
     url = urlsplit(endpoint)
     host = url.hostname or ""
-    allowed = (host == "fcm.googleapis.com" or host == "updates.push.services.mozilla.com"
+    allowed = (host in ("fcm.googleapis.com", "jmt17.google.com")
+               or host == "updates.push.services.mozilla.com"
                or host == "web.push.apple.com" or host.endswith(".notify.windows.com"))
     if (not allowed or url.scheme != "https" or url.port not in (None, 443)
             or url.username or url.password or url.fragment or not url.path.startswith("/")):
@@ -119,12 +124,16 @@ class WebPushService:
         return {"subscribed": False}
 
     def test(self, token):
+        digest = token_hash(token)
+        now = time.time()
         with closing(sqlite3.connect(self.db_path, timeout=10)) as conn, conn:
             result = conn.execute("""UPDATE web_push_subscriptions SET test_pending=1,
                 last_test=?,next_attempt=0 WHERE token_hash=? AND last_test<=?""",
-                (time.time(), token_hash(token), time.time() - 30))
+                (now, digest, now - 30))
             if not result.rowcount:
-                raise ValueError("Ative as notificações e aguarde 30 segundos entre testes")
+                if conn.execute("SELECT 1 FROM web_push_subscriptions WHERE token_hash=?", (digest,)).fetchone():
+                    raise TestRateLimitError("Aguarde 30 segundos entre testes")
+                raise ValueError("Ative as notificações neste dispositivo")
         self.wake.set()
         return {"queued": True}
 
