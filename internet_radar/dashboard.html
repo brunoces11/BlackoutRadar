@@ -56,7 +56,6 @@
     .metric details small { display: block; overflow-wrap: anywhere; margin-top: 5px; }
     .outage-summary { margin: 14px 0 22px; }
     .global-incidents { margin: 14px 0; }
-    .global-incidents > h1 { margin-bottom: 12px; }
     .activity-heading { margin: 14px 0 12px; }
     .activity-heading + .country-section { margin-top: 0; }
     .global-incidents-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 14px; align-items: stretch; }
@@ -161,6 +160,7 @@
     .continental-section { padding: 13px 18px 11px; }
     .global-incidents + .continental-section { margin-top: 14px; }
     .continental-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+    .continental-heading > .activity-heading { margin: 0; }
     .continental-heading h2 { font-size: 1.05rem; }
     .continental-heading .muted { font-size: .8rem; }
     .continental-period-control { position: relative; flex-shrink: 0; }
@@ -340,11 +340,10 @@
       <p id="os-calibration">Aguardando calibração.</p><div id="os-limits"></div>
     </details>
   </section>
-  <section class="global-incidents" aria-labelledby="global-incidents-heading">
-    <h1 id="global-incidents-heading">Incidentes globais</h1>
+  <section class="global-incidents" aria-labelledby="outages-heading">
     <div class="global-incidents-grid">
   <section class="panel metric outage-summary" aria-labelledby="outages-heading">
-    <div class="section-head"><h2 id="outages-heading">OUTAGES Monitor<button type="button" class="card-help-button" data-card-help="outages" aria-label="Ajuda sobre OUTAGES Monitor" aria-controls="card-help-popup" aria-expanded="false">?</button></h2></div>
+    <div class="section-head"><h2 id="outages-heading">Global OUTAGES Monitor<button type="button" class="card-help-button" data-card-help="outages" aria-label="Ajuda sobre OUTAGES Monitor" aria-controls="card-help-popup" aria-expanded="false">?</button></h2></div>
     <table class="outage-table" aria-label="Resumo de outages"><tbody>
       <tr><td><div class="eyebrow">OUTAGES · 24h</div><b id="new-anomalies">—</b><small>Início registrado pela fonte</small></td></tr>
       <tr><td><div class="eyebrow">OUTAGES Ativos</div><b id="active-events">—</b><small>Na última consulta à Cloudflare</small></td></tr>
@@ -369,10 +368,9 @@
   </section>
     </div>
   </section>
-  <h1 class="activity-heading" id="continental-heading">Atividade por continente</h1>
   <section class="panel continental-section" aria-labelledby="continental-heading">
     <div class="section-head">
-      <div class="continental-heading"><span class="muted" id="continental-period-note">Aguardando coleta</span></div>
+      <div class="continental-heading"><h1 class="activity-heading" id="continental-heading">Atividade por continente</h1><span class="muted" id="continental-period-note">Aguardando coleta</span></div>
       <div class="continental-period-control"><select class="continental-period" id="continental-period" aria-label="Período dos gráficos por continente">
         <option value="1">1 hora</option><option value="4">4 horas</option>
         <option value="8">8 horas</option><option value="12">12 horas</option>

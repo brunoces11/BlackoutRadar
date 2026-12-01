@@ -129,11 +129,28 @@
     }
     document.title = t(document.title);
   }
+  const cardsStateKey = 'blackout-radar-language-cards';
+  const expandableCards = () => Array.from(document.querySelectorAll('details')).filter(card => !card.closest('dialog'));
+  function restoreExpandedCards() {
+    try {
+      const value = root.sessionStorage?.getItem(cardsStateKey);
+      root.sessionStorage?.removeItem(cardsStateKey);
+      if (!value) return;
+      const state = JSON.parse(value);
+      if (state.path !== new URL(root.location.href).pathname || !Array.isArray(state.open)) return;
+      expandableCards().forEach((card, index) => {
+        if (typeof state.open[index] === 'boolean') card.open = state.open[index];
+      });
+    } catch (_) { /* Language switching still works if session storage is unavailable. */ }
+  }
   function switchLanguage(language) {
     const url = new URL(root.location.href);
+    try {
+      root.sessionStorage?.setItem(cardsStateKey, JSON.stringify({path: url.pathname, open: expandableCards().map(card => card.open)}));
+    } catch (_) { /* Storage restrictions must not prevent navigation. */ }
     if (language === 'en') url.searchParams.set('lang', 'en');
     else url.searchParams.delete('lang');
     root.location.assign(url.href);
   }
-  root.RadarI18n = {english, t, help, apply, switchLanguage};
+  root.RadarI18n = {english, t, help, apply, switchLanguage, restoreExpandedCards};
 })(window);
