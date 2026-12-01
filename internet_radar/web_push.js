@@ -9,7 +9,7 @@
   if (ios) document.getElementById('push-controls-ios').append(document.getElementById('push-controls'));
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const translate = text => window.RadarI18n?.t(text) || text;
-  const message = text => { status.textContent = translate(text); };
+  const message = text => { status.textContent = translate(text); status.hidden = !text; };
   const buttons = () => {
     toggle.textContent = translate(active ? 'Desativar neste dispositivo' : 'Ativar neste dispositivo');
     toggle.disabled = busy || !registration || !config?.enabled;
@@ -87,7 +87,7 @@
         active = true;
         registration.active?.postMessage({ type: 'RADAR_PUSH_CONFIG', value: { token: token(), public_key: config.public_key } });
       }
-      message(active ? 'Ativo neste dispositivo, inclusive com o site fechado.' : 'Ative para receber novos alertas mesmo com o site fechado.');
+      message(active ? 'Ativo neste dispositivo, inclusive com o site fechado.' : '');
       const id = new URLSearchParams(location.search).get('notification');
       if (/^\d+$/.test(id || '')) {
         const response = await fetch(`/api/notifications/feed?after=${Math.max(0, Number(id) - 1)}&limit=1`);

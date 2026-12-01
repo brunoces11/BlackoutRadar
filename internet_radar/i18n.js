@@ -33,7 +33,6 @@
     'Desativar neste dispositivo': 'Disable on this device',
     'No iPhone/iPad (iOS 16.4 ou superior): Compartilhar → Adicionar à Tela de Início. Abra pelo ícone e ative as notificações aqui.': 'On iPhone/iPad (iOS 16.4 or later): Share → Add to Home Screen. Open the icon and enable notifications here.',
     'Ativo neste dispositivo, inclusive com o site fechado.': 'Enabled on this device, including when the site is closed.',
-    'Ative para receber novos alertas mesmo com o site fechado.': 'Enable to receive new alerts even when the site is closed.',
     'Ativo neste dispositivo. Use “Enviar teste” para verificar a entrega com o site fechado.': 'Enabled on this device. Use “Send test” to check delivery with the site closed.',
     'Notificações desativadas neste dispositivo.': 'Notifications disabled on this device.',
     'Teste colocado na fila. A entrega depende da conexão e das permissões do aparelho.': 'Test queued. Delivery depends on the device connection and permissions.',
