@@ -24,7 +24,13 @@
     .language-option[aria-current="true"] img { outline: 2px solid #fff; outline-offset: 0; border-radius: 0; }
     .header-brand { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; min-width: 0; }
     .header-updated { color: #a2acb8; font-size: .75rem; font-weight: 400; line-height: 1.4; font-variant-numeric: tabular-nums; }
-    @media (max-width: 740px) { header { flex-wrap: wrap; gap: 8px 12px; } }
+    @media (max-width: 740px) {
+      header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+      .header-brand { display: contents; }
+      .brand { grid-column: 1; grid-row: 1; }
+      .header-actions { grid-column: 2; grid-row: 1; }
+      .header-updated { grid-column: 1 / -1; grid-row: 2; }
+    }
     .brand { display: flex; align-items: center; gap: 8px; font-size: 1.2rem; font-weight: 750; letter-spacing: .02em; }
     .brand span { color: #41d8cc; }
     .brand-mark { display: block; width: 39.675px; height: 39.675px; min-height: 0; margin: 0; flex-shrink: 0; }
