@@ -35,6 +35,9 @@ namespace BlackoutRadar
                 Check(model.Due(60).Count == 3, "Repeat at sixty seconds");
                 model.Read(new long[] { 3 });
                 Check(model.Due(60).Select(n => n.notification_id).SequenceEqual(new long[] { 2, 4 }), "Individual acknowledgement");
+                Notice translated = Item(7, "os", 2); translated.title = "TESTE — Anomalia de tráfego: WINDOWS"; translated.body = "Nível significativo";
+                Check(Language.Title("en", translated) == "TEST — Traffic anomaly: WINDOWS" && Language.Body("en", translated) == "Significant level", "Translate alert text");
+                Check(Language.Title("pt", translated) == translated.title && Language.Body("pt", translated) == translated.body, "Portuguese alert unchanged");
                 model.State.Enabled = false; Check(model.Due(100).Count == 0, "Disabled means silent");
                 model.State.Enabled = true; Check(model.Due(100).Count == 2, "Resume unread alerts");
                 model.Apply(Page(4, 4)); Check(model.State.Notices.Count == 4, "No duplicate on empty page");
@@ -50,9 +53,11 @@ namespace BlackoutRadar
                 Check(model.Due(200).Single().notification_id == 6, "Reading a snapshot preserves new alerts");
                 string directory = Path.Combine(Path.GetTempPath(), "radar-client-tests-" + Guid.NewGuid().ToString("N"));
                 string path = Path.Combine(directory, "state.json");
+                model.State.Language = "en";
                 StateFile.Save(path, model.State);
                 ClientModel restored = new ClientModel(StateFile.Load(path));
                 Check(restored.State.Cursor == 6 && restored.Due(0).Single().notification_id == 6, "Restart preserves unread and cursor");
+                Check(restored.State.Language == "en", "Language persists");
                 restored.State.Enabled = false; StateFile.Save(path, restored.State);
                 Check(!StateFile.Load(path).Enabled, "Settings persist");
                 File.WriteAllText(path, "broken");

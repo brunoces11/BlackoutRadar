@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $clientRoot = $PSScriptRoot
 $radarRoot = Split-Path $clientRoot -Parent
 $buildRoot = Join-Path $clientRoot 'build'
@@ -33,6 +33,7 @@ $resources = @("/resource:$(Join-Path $buildRoot 'radar.ico'),radar.ico")
 foreach ($soundName in @('apito_04_subida.wav','apito_03_grave.wav','apito_09_harmonico.wav')) {
     $resources += "/resource:$(Join-Path $radarRoot "sounds\$soundName"),$soundName"
 }
+$resources += "/resource:$(Join-Path $clientRoot 'flag-brazil.png'),flag-brazil.png", "/resource:$(Join-Path $clientRoot 'flag-usa.png'),flag-usa.png"
 $references = @('/reference:System.dll','/reference:System.Core.dll','/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll','/reference:System.Web.Extensions.dll')
 $output = Join-Path $downloadRoot 'BlackoutRadar.exe'
 & $compiler /nologo /optimize+ /target:winexe /platform:anycpu "/win32icon:$(Join-Path $buildRoot 'radar.ico')" "/out:$output" @references @resources (Join-Path $clientRoot 'Program.cs')

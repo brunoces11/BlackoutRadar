@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -44,6 +44,7 @@ namespace BlackoutRadar
         public long Cursor { get; set; }
         public bool Enabled { get; set; }
         public bool StartMinimized { get; set; }
+        public string Language { get; set; }
         public List<Notice> Notices { get; set; }
         public ClientState() { Enabled = true; StartMinimized = true; Notices = new List<Notice>(); }
     }
@@ -110,6 +111,23 @@ namespace BlackoutRadar
         {
             return notice.source == "outage" ? "apito_04_subida.wav" :
                 notice.level == 2 ? "apito_09_harmonico.wav" : "apito_03_grave.wav";
+        }
+    }
+    public static class Language
+    {
+        public static string T(string language, string pt, string en) { return language == "en" ? en : pt; }
+        public static string Title(string language, Notice n)
+        {
+            if (language != "en") return n.title;
+            string t = n.title;
+            if (t.StartsWith("TESTE — ")) t = "TEST — " + t.Substring(8);
+            return t.Replace("Novo outage de rede", "New network outage").Replace("Anomalia de tráfego: ", "Traffic anomaly: ").Replace("sistema não informado", "unknown system");
+        }
+        public static string Body(string language, Notice n)
+        {
+            if (language != "en") return n.body;
+            return n.body.Replace("Interrupção de rede: ", "Network outage: ").Replace("local não informado", "location not provided")
+                .Replace("Nível significativo", "Significant level").Replace("Nível intermediário", "Intermediate level").Replace("sistema não informado", "unknown system");
         }
     }
     public static class StateFile
@@ -230,6 +248,51 @@ namespace BlackoutRadar
         readonly TextBox details = new TextBox { Dock = DockStyle.Bottom, Height = 100, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
         readonly ContextMenuStrip menu = new ContextMenuStrip();
         readonly EventWaitHandle showEvent;
+        readonly Button readButton = new Button { AutoSize = true };
+        readonly Button allButton = new Button { AutoSize = true };
+        readonly Button openButton = new Button { AutoSize = true };
+        readonly ToolTip languageTips = new ToolTip();
+        string statusKey = "connecting";
+        DateTime lastConnected;
+        string Lang { get { return model.State.Language; } }
+        string T(string pt, string en) { return Language.T(Lang, pt, en); }
+        void SetStatus(string key) { statusKey = key; UpdateStatus(); }
+        void UpdateStatus()
+        {
+            if (statusKey == "connected") status.Text = T("Conectado à VPS · última consulta: ", "Connected to server · last checked: ") + lastConnected.ToString("HH:mm:ss");
+            else if (statusKey == "offline") status.Text = T("Sem conexão com a VPS. Nova tentativa automática; alertas pendentes preservados.", "Server unavailable. Retrying automatically; pending alerts are preserved.");
+            else if (statusKey == "save") status.Text = T("Não foi possível salvar as preferências e a leitura dos alertas.", "Could not save settings and alert read status.");
+            else if (statusKey == "startup") status.Text = T("Não foi possível alterar o início com Windows.", "Could not change Windows startup setting.");
+            else if (statusKey == "sound") status.Text = T("Falha ao reproduzir som. Confira o dispositivo de áudio do Windows.", "Could not play sound. Check the Windows audio device.");
+            else status.Text = T("Conectando à VPS…", "Connecting to server…");
+        }
+        void ChangeLanguage(string language)
+        {
+            lock (gate) { model.State.Language = language; Save(); }
+            ApplyLanguage();
+        }
+        void ApplyLanguage()
+        {
+            enabled.Text = T("Notificações e sons", "Notifications and sounds");
+            startup.Text = T("Iniciar com Windows", "Start with Windows");
+            minimized.Text = T("Iniciar minimizado", "Start minimized");
+            readButton.Text = T("Marcar selecionadas como lidas", "Mark selected as read");
+            allButton.Text = T("Marcar todas como lidas", "Mark all as read");
+            openButton.Text = T("Abrir painel", "Open dashboard");
+            list.Columns[1].Text = T("Recebida / emitida", "Received / issued");
+            list.Columns[2].Text = T("Alerta", "Alert");
+            list.Columns[3].Text = T("Leitura", "Status");
+            menu.Items[0].Text = T("Abrir Blackout Radar", "Open Blackout Radar");
+            menu.Items[1].Text = allButton.Text;
+            menu.Items[2].Text = enabled.Text; menu.Items[3].Text = startup.Text; menu.Items[4].Text = minimized.Text;
+            menu.Items[6].Text = T("Sair", "Exit");
+            UpdateStatus(); RefreshRows();
+        }
+        static Image Flag(string name)
+        {
+            using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            using (Image image = Image.FromStream(stream)) return new Bitmap(image);
+        }
         Tray tray;
         SoundPlayer player;
         bool exiting, rebuilding, forceVisible, updatingStartup;
@@ -245,22 +308,26 @@ namespace BlackoutRadar
             AutoScaleMode = AutoScaleMode.Dpi;
             using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("radar.ico"))
             using (Icon source = new Icon(stream)) Icon = (Icon)source.Clone();
-            FlowLayoutPanel top = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 116, Padding = new Padding(10), AutoScroll = true };
+            Panel header = new Panel { Dock = DockStyle.Top, Height = 116 };
+            FlowLayoutPanel flags = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 95, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(2) };
+            Button pt = new Button { Image = Flag("flag-brazil.png"), Size = new Size(40, 30), AccessibleName = "Português" };
+            Button en = new Button { Image = Flag("flag-usa.png"), Size = new Size(40, 30), AccessibleName = "English" };
+            languageTips.SetToolTip(pt, "Português"); languageTips.SetToolTip(en, "English");
+            pt.Click += delegate { ChangeLanguage("pt"); }; en.Click += delegate { ChangeLanguage("en"); };
+            flags.Controls.Add(pt); flags.Controls.Add(en);
+            FlowLayoutPanel top = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(10), AutoScroll = true };
             Label title = new Label { Text = "Blackout Radar", Font = new Font(Font, FontStyle.Bold), AutoSize = true };
             top.Controls.Add(title); top.SetFlowBreak(title, true);
             top.Controls.Add(status); top.SetFlowBreak(status, true);
             enabled.Checked = model.State.Enabled; minimized.Checked = model.State.StartMinimized;
             startup.Checked = StartupEnabled();
             top.Controls.Add(enabled); top.Controls.Add(startup); top.Controls.Add(minimized); top.SetFlowBreak(minimized, true);
-            Button read = new Button { Text = "Marcar selecionadas como lidas", AutoSize = true };
-            Button all = new Button { Text = "Marcar todas como lidas", AutoSize = true };
-            Button open = new Button { Text = "Abrir painel", AutoSize = true };
-            read.Click += delegate { MarkRead(false); }; all.Click += delegate { MarkRead(true); };
-            open.Click += delegate { Process.Start(new ProcessStartInfo(Transport.Site) { UseShellExecute = true }); };
-            top.Controls.Add(read); top.Controls.Add(all); top.Controls.Add(open);
+            readButton.Click += delegate { MarkRead(false); }; allButton.Click += delegate { MarkRead(true); };
+            openButton.Click += delegate { Process.Start(new ProcessStartInfo(Transport.Site) { UseShellExecute = true }); };
+            top.Controls.Add(readButton); top.Controls.Add(allButton); top.Controls.Add(openButton);
             list.Columns.Add("ID", 65); list.Columns.Add("Recebida / emitida", 145); list.Columns.Add("Alerta", 420); list.Columns.Add("Leitura", 85);
             list.SelectedIndexChanged += delegate { ShowDetails(); };
-            Controls.Add(list); Controls.Add(details); Controls.Add(top);
+            header.Controls.Add(top); header.Controls.Add(flags); Controls.Add(list); Controls.Add(details); Controls.Add(header);
             enabled.CheckedChanged += delegate { lock (gate) { model.State.Enabled = enabled.Checked; Save(); } if (!enabled.Checked) StopSound(); RefreshRows(); };
             minimized.CheckedChanged += delegate { lock (gate) { model.State.StartMinimized = minimized.Checked; Save(); } };
             startup.CheckedChanged += delegate { ChangeStartup(); };
@@ -287,7 +354,7 @@ namespace BlackoutRadar
             System.Windows.Forms.Timer signals = new System.Windows.Forms.Timer { Interval = 500 };
             signals.Tick += delegate { if (showEvent != null && showEvent.WaitOne(0)) ShowRadar(); };
             signals.Start();
-            RefreshRows();
+            ApplyLanguage();
         }
         protected override void SetVisibleCore(bool value) { base.SetVisibleCore(value && (forceVisible || model == null || !model.State.StartMinimized)); }
         public void ShowRadar() { forceVisible = true; try { Show(); } finally { forceVisible = false; } WindowState = FormWindowState.Normal; Activate(); }
@@ -317,12 +384,12 @@ namespace BlackoutRadar
                     if (startup.Checked) key.SetValue("BlackoutRadar", "\"" + Application.ExecutablePath + "\"");
                     else key.DeleteValue("BlackoutRadar", false);
                 }
-            } catch (Exception) { updatingStartup = true; startup.Checked = StartupEnabled(); updatingStartup = false; status.Text = "Não foi possível alterar o início com Windows."; }
+            } catch (Exception) { updatingStartup = true; startup.Checked = StartupEnabled(); updatingStartup = false; SetStatus("startup"); }
         }
         void Save()
         {
             try { StateFile.Save(statePath, model.State); }
-            catch (Exception) { UI(delegate { status.Text = "Não foi possível salvar as preferências e a leitura dos alertas."; }); }
+            catch (Exception) { UI(delegate { SetStatus("save"); }); }
         }
         void UI(Action action) { if (!stopped.WaitOne(0) && !IsDisposed) { try { BeginInvoke(action); } catch (InvalidOperationException) { } } }
         void StopSound() { SoundPlayer current = player; if (current != null) { try { current.Stop(); } catch (Exception) { } } }
@@ -346,8 +413,8 @@ namespace BlackoutRadar
                 {
                     DateTimeOffset when; DateTimeOffset.TryParse(notice.created_at, out when);
                     ListViewItem item = new ListViewItem(notice.notification_id.ToString()) { Tag = notice.notification_id };
-                    item.SubItems.Add(when.ToLocalTime().ToString("dd/MM HH:mm:ss")); item.SubItems.Add(notice.title);
-                    item.SubItems.Add(notice.Read ? "Lida" : "Pendente");
+                    item.SubItems.Add(when.ToLocalTime().ToString("dd/MM HH:mm:ss")); item.SubItems.Add(Language.Title(Lang, notice));
+                    item.SubItems.Add(notice.Read ? T("Lida", "Read") : T("Pendente", "Unread"));
                     item.ForeColor = notice.Read ? Color.DimGray : Color.DarkRed;
                     list.Items.Add(item); item.Selected = selected.Contains(notice.notification_id);
                 }
@@ -355,14 +422,14 @@ namespace BlackoutRadar
         }
         void ShowDetails()
         {
-            if (rebuilding || list.SelectedItems.Count == 0) { if (!rebuilding) details.Text = "Selecione uma notificação para ver os detalhes. Fechar a janela mantém o Radar na bandeja."; return; }
+            if (rebuilding || list.SelectedItems.Count == 0) { if (!rebuilding) details.Text = T("Selecione uma notificação para ver os detalhes. Fechar a janela mantém o Radar na bandeja.", "Select a notification to view details. Closing the window keeps Radar in the system tray."); return; }
             long id = (long)list.SelectedItems[0].Tag;
             lock (gate)
             {
                 Notice notice = model.State.Notices.FirstOrDefault(n => n.notification_id == id);
-                if (notice != null) details.Text = notice.title + Environment.NewLine + notice.body + Environment.NewLine +
-                    "Alerta #" + notice.notification_id + " · " + notice.created_at + Environment.NewLine +
-                    (notice.Read ? "Lida neste computador." : "Som repetido a cada minuto até marcar como lida neste computador.");
+                if (notice != null) details.Text = Language.Title(Lang, notice) + Environment.NewLine + Language.Body(Lang, notice) + Environment.NewLine +
+                    T("Alerta #", "Alert #") + notice.notification_id + " · " + notice.created_at + Environment.NewLine +
+                    (notice.Read ? T("Lida neste computador.", "Read on this computer.") : T("Som repetido a cada minuto até marcar como lida neste computador.", "Sound repeats every minute until marked as read on this computer."));
             }
         }
         void FetchLoop()
@@ -379,12 +446,12 @@ namespace BlackoutRadar
                     if (stopped.WaitOne(0)) break;
                     lock (gate) { if (model.Apply(feed)) Save(); }
                     Connected = true; backoff = 10;
-                    UI(delegate { status.Text = "Conectado à VPS · última consulta: " + DateTime.Now.ToString("HH:mm:ss"); RefreshRows(); });
+                    UI(delegate { lastConnected = DateTime.Now; SetStatus("connected"); RefreshRows(); });
                     delay = feed.has_more ? 0 : 10000;
                 }
                 catch (Exception)
                 {
-                    UI(delegate { status.Text = "Sem conexão com a VPS. Nova tentativa automática; alertas pendentes preservados."; });
+                    UI(delegate { SetStatus("offline"); });
                     delay = backoff * 1000; backoff = Math.Min(60, backoff * 2);
                 }
                 stopped.WaitOne(delay);
@@ -401,7 +468,7 @@ namespace BlackoutRadar
                     if (stopped.WaitOne(0)) break;
                     lock (gate) if (notice.Read || !model.State.Enabled) continue;
                     if (announced.Add(notice.notification_id))
-                        UI(delegate { if (!notice.Read && enabled.Checked) tray.Notify(notice.title, notice.body); });
+                        UI(delegate { if (!notice.Read && enabled.Checked) tray.Notify(Language.Title(Lang, notice), Language.Body(Lang, notice)); });
                     try
                     {
                         using (Stream sound = Assembly.GetExecutingAssembly().GetManifestResourceStream(ClientModel.Sound(notice)))
@@ -413,7 +480,7 @@ namespace BlackoutRadar
                         }
                         lock (gate) model.Played(notice.notification_id, clock.Elapsed.TotalSeconds);
                     }
-                    catch (Exception) { lock (gate) model.Played(notice.notification_id, clock.Elapsed.TotalSeconds); UI(delegate { status.Text = "Falha ao reproduzir som. Confira o dispositivo de áudio do Windows."; }); }
+                    catch (Exception) { lock (gate) model.Played(notice.notification_id, clock.Elapsed.TotalSeconds); UI(delegate { SetStatus("sound"); }); }
                     finally { player = null; }
                     if (stopped.WaitOne(500)) break;
                 }
@@ -458,7 +525,7 @@ namespace BlackoutRadar
                 catch (Exception)
                 {
                     if (smoke) File.WriteAllText(args[1], "{\"startup_error\":true}");
-                    else MessageBox.Show("Não foi possível iniciar o Blackout Radar. Verifique as permissões da pasta do usuário.", "Blackout Radar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    else MessageBox.Show(Language.T(StateFile.Load(statePath).Language, "Não foi possível iniciar o Blackout Radar. Verifique as permissões da pasta do usuário.", "Could not start Blackout Radar. Check permissions on your user folder."), "Blackout Radar", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
                 finally { single.ReleaseMutex(); }
             }
