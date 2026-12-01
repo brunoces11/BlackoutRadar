@@ -259,6 +259,19 @@
     .notification-settings p { color: #a8bdca; font-size: .88rem; }
     .notification-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
     .notification-actions a { color: #41d8cc; }
+    .notification-columns { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 16px; }
+    .notification-column { min-width: 0; padding: 0 14px; border-left: 1px solid #304658; }
+    .notification-column:first-child { padding-left: 0; border-left: 0; }
+    .notification-column h3 { margin: 0 0 7px; font-size: .9rem; }
+    .notification-column p { margin: 0 0 10px; font-size: .79rem; line-height: 1.45; }
+    .notification-column a { display: block; color: #41d8cc; font-size: .8rem; margin-top: 5px; }
+    .notification-column button { padding: 5px 9px; }
+    .notification-actions { margin-top: 16px; }
+    .vote-form label { display: block; margin: 12px 0 5px; }
+    .vote-form input { width: 100%; padding: 8px; background: #09111d; color: #e8eef6; border: 1px solid #486078; border-radius: 6px; }
+    .vote-form .vote-actions { display: flex; gap: 8px; margin-top: 12px; }
+    @media (max-width: 1000px) { .notification-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 0; } .notification-column:nth-child(odd) { border-left: 0; padding-left: 0; } }
+    @media (max-width: 600px) { .notification-columns { grid-template-columns: 1fr; } .notification-column { border-left: 0; border-top: 1px solid #304658; padding: 12px 0 0; } .notification-column:first-child { border-top: 0; padding-top: 0; } }
   </style>
   <link rel="stylesheet" href="/target-mode/target-mode.css">
   <script src="/i18n.js"></script>
@@ -268,15 +281,20 @@
   <header><div class="header-brand"><div class="brand"><svg class="brand-mark" viewBox="0 0 32 32" role="img" aria-labelledby="brand-service-status" data-service-state="checking" focusable="false" xmlns="http://www.w3.org/2000/svg"><title id="brand-service-status">Verificando serviço…</title><path class="brand-orbit" d="M25.9 6.1C23.45 3.25 19.7 1.37 15.74 1.21C11.78 1.05 7.68 2.64 4.82 5.58C1.97 8.51 0.44 12.72 0.74 16.8C1.04 20.88 3.16 24.74 6.29 27.16C9.43 29.59 13.51 30.55 17.22 29.95C13.46 29.99 9.85 28.46 7.34 25.97C4.82 23.48 3.39 20.07 3.3 16.67C3.21 13.26 4.44 9.88 6.7 7.33C8.96 4.78 12.24 3.09 15.77 2.8C19.3 2.51 23.05 3.65 25.9 6.1Z" fill="#41d8cc"/><path d="M18.5 2.5 8.8 16.8H15L12.8 29.5 24.5 13.8H17.4Z" fill="#ffdb45"/></svg><div>Blackout <span>Radar</span></div></div><time class="header-updated" id="header-updated" title="Data e hora do último ciclo de coleta registrado no sistema">Última atualização: aguardando coleta</time></div><div class="header-actions"><button type="button" class="language-option" id="lang-pt" aria-label="Português" title="Português"><img src="/icons/flag-brazil.svg" alt="" aria-hidden="true"></button><button type="button" class="language-option" id="lang-en" aria-label="English" title="English"><img src="/icons/flag-usa.svg" alt="" aria-hidden="true"></button><button class="badge health-error" id="health" type="button" aria-haspopup="dialog" aria-controls="health-dialog" hidden>Erro</button></div></header>
   <dialog class="event-dialog" id="health-dialog" aria-labelledby="health-dialog-title"><div class="event-head"><h3 id="health-dialog-title">Detalhes do erro de coleta</h3><form method="dialog"><button type="submit" aria-label="Fechar detalhes do erro">Fechar</button></form></div><ul id="health-errors"></ul><p>Este aviso indica uma falha na coleta ou na atualização do painel. Não confirma uma interrupção real da internet. Os dados exibidos podem estar incompletos ou desatualizados.</p></dialog>
   <details class="panel notification-settings" id="notification-settings">
-    <summary>Notificações no celular e no Windows</summary>
-    <p>Receba novos alertas neste dispositivo. O som do Web Push depende das configurações do aparelho. Para os três sons com repetição a cada minuto, use o cliente Windows.</p>
+    <summary>Notificações e integrações</summary>
+    <div class="notification-columns">
+      <div class="notification-column"><h3>Web Notifications · Windows / Android</h3><p>Receba alertas no navegador deste dispositivo. O som depende das configurações do aparelho.</p></div>
+      <div class="notification-column"><h3>Web Notifications · iOS</h3><p>No iPhone ou iPad, adicione o site à Tela de Início e abra pelo ícone antes de ativar as notificações.</p></div>
+      <div class="notification-column"><h3>Windows 10/11 Client</h3><p>Aplicativo local com sons de alerta e repetição.</p><a href="/downloads/BlackoutRadar.exe" download>Baixar cliente Windows 10/11</a><a href="/downloads/BlackoutRadar.exe.sha256">Verificar SHA-256</a></div>
+      <div class="notification-column"><h3>macOS Client</h3><p>Indisponível. Vote para demonstrar interesse nesta função.</p><button id="mac-vote-open" type="button">Carregando votos…</button></div>
+      <div class="notification-column"><h3>Premium Features and Custom Integrations</h3><p>Funcionalidades premium personalizadas sob medida e integrações com o seu sistema.</p></div>
+    </div>
     <div class="notification-actions">
       <button id="push-toggle" type="button" disabled>Ativar neste dispositivo</button>
       <button id="push-test" type="button" disabled>Enviar teste</button>
-      <a href="/downloads/BlackoutRadar.exe" download>Baixar cliente Windows 10/11</a>
-      <a href="/downloads/BlackoutRadar.exe.sha256">Verificar SHA-256</a>
     </div>
     <p id="push-feedback" role="status" aria-live="polite">Verificando compatibilidade…</p>
+    <dialog class="event-dialog" id="mac-vote-dialog" aria-labelledby="mac-vote-title"><div class="event-head"><h3 id="mac-vote-title">Vote no cliente macOS</h3><form method="dialog"><button aria-label="Fechar">Fechar</button></form></div><form id="mac-vote-form" class="vote-form"><label for="mac-vote-email">Deixe seu e-mail para registrar seu voto.</label><input id="mac-vote-email" name="email" type="email" maxlength="254" autocomplete="email" required><p>Seu e-mail será usado para registrar seu interesse no cliente macOS.</p><div class="vote-actions"><button type="submit">Confirmar voto</button></div><p id="mac-vote-feedback" role="status" aria-live="polite"></p></form></dialog>
   </details>
 
   <div id="error"></div>
@@ -902,6 +920,35 @@
     document.addEventListener('keydown', event => { if (active && event.key === 'Escape') closeHelp(); });
     window.addEventListener('resize', positionHelp);
     window.addEventListener('scroll', positionHelp, {passive: true});
+  })();
+</script>
+<script>
+  (() => {
+    const button = document.getElementById('mac-vote-open');
+    const dialog = document.getElementById('mac-vote-dialog');
+    const form = document.getElementById('mac-vote-form');
+    const feedback = document.getElementById('mac-vote-feedback');
+    const english = () => typeof RadarI18n !== 'undefined' && RadarI18n.english;
+    const text = (pt, en) => english() ? en : pt;
+    function showCount(count) {
+      button.textContent = count ? `${count} ${count === 1 ? text('voto', 'vote') : text('votos', 'votes')} · ${text('Votar', 'Vote')}` : text('Seja o primeiro a votar', 'Be the first to vote');
+    }
+    button.addEventListener('click', () => { feedback.textContent = ''; dialog.showModal(); });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const submit = form.querySelector('[type="submit"]');
+      submit.disabled = true; feedback.textContent = text('Registrando…', 'Registering…');
+      try {
+        const response = await fetch('/api/votes/macos', {method:'POST', headers:{'Content-Type':'application/json','X-Requested-With':'blackout-radar'}, body:JSON.stringify({email:document.getElementById('mac-vote-email').value})});
+        const data = await response.json();
+        if (!response.ok) throw new Error('vote');
+        showCount(data.count);
+        feedback.textContent = data.created ? text('Voto registrado. Obrigado!', 'Vote recorded. Thank you!') : text('Este e-mail já votou.', 'This email has already voted.');
+        if (data.created) form.reset();
+      } catch (_) { feedback.textContent = text('Não foi possível registrar o voto. Confira o e-mail e tente novamente.', 'Could not register your vote. Check your email and try again.'); }
+      finally { submit.disabled = false; }
+    });
+    fetch('/api/votes/macos', {cache:'no-store'}).then(r => { if (!r.ok) throw new Error('votes'); return r.json(); }).then(data => showCount(data.count)).catch(() => { button.textContent = text('Votar para macOS', 'Vote for macOS'); });
   })();
 </script>
 </body>

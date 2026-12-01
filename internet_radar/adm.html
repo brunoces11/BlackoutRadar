@@ -73,6 +73,7 @@
         <a href="https://pushover.net/api" target="_blank" rel="noopener noreferrer">Documentação oficial da API</a>
       </details>
     </section>
+  <section class="panel" aria-labelledby="mac-votes-title"><h2 id="mac-votes-title">Votos para o cliente macOS</h2><p id="mac-votes-status" class="muted">Carregando votos…</p><ul id="mac-votes-list"></ul></section>
   </main>
   <script>
     (() => {
@@ -129,6 +130,23 @@
       const load = () => run(async () => render(await request(endpoint)));
       refresh.addEventListener('click', load);
       load();
+    })();
+  </script>
+  <script>
+    (async () => {
+      const status = document.getElementById('mac-votes-status');
+      const list = document.getElementById('mac-votes-list');
+      try {
+        const response = await fetch('/api/adm/votes', {cache:'no-store'});
+        if (!response.ok) throw new Error('unavailable');
+        const data = await response.json();
+        status.textContent = `${data.votes.length} voto(s)`;
+        for (const vote of data.votes) {
+          const item = document.createElement('li');
+          item.textContent = `${vote.email} · ${new Date(vote.created_at).toLocaleString('pt-BR')}`;
+          list.append(item);
+        }
+      } catch (_) { status.textContent = 'Votos disponíveis apenas no acesso local ao servidor.'; }
     })();
   </script>
 </body>

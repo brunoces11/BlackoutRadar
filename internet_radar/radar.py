@@ -14,6 +14,7 @@ from logging.handlers import RotatingFileHandler
 import math
 import os
 import queue
+import re
 import signal
 import sqlite3
 import sys
@@ -145,6 +146,9 @@ def connect(path: Path) -> sqlite3.Connection:
     continental_monitor.initialize(conn)
     country_monitor.initialize(conn)
     with conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS feature_votes (
+            feature TEXT NOT NULL, email TEXT NOT NULL COLLATE NOCASE,
+            created_at TEXT NOT NULL, PRIMARY KEY(feature,email))""")
         conn.execute("""CREATE TABLE IF NOT EXISTS outage_alerts (
             outage_id TEXT PRIMARY KEY, start_at TEXT, location TEXT NOT NULL,
             alerted_at TEXT, acknowledged_at TEXT,
@@ -889,6 +893,34 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                 self._error(502, "Falha na operacao. Verifique as credenciais e a conexao com o provedor.")
 
         def do_POST(self):
+            if self.path == "/api/votes/macos":
+                expected = (config_value("RADAR_PUBLIC_URL") or f"http://127.0.0.1:{self.server.server_port}").rstrip("/")
+                if self.headers.get("Origin") != expected or self.headers.get("X-Requested-With") != "blackout-radar":
+                    return self._error(403, "Requisição não autorizada")
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < size <= 1024 or self.headers.get_content_type() != "application/json":
+                        raise ValueError("Voto inválido")
+                    self.connection.settimeout(10)
+                    data = json.loads(self.rfile.read(size))
+                    email = data.get("email") if isinstance(data, dict) else None
+                    if not isinstance(email, str):
+                        raise ValueError("E-mail inválido")
+                    email = email.strip().lower()
+                    if len(email) > 254 or not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}", email):
+                        raise ValueError("E-mail inválido")
+                    with closing(sqlite3.connect(db_path, timeout=10)) as conn, conn:
+                        conn.execute("BEGIN IMMEDIATE")
+                        existing = conn.execute("SELECT 1 FROM feature_votes WHERE feature='macos' AND email=?", (email,)).fetchone()
+                        if not existing and conn.execute("SELECT COUNT(*) FROM feature_votes WHERE feature='macos'").fetchone()[0] >= 10000:
+                            return self._error(503, "Votação temporariamente indisponível")
+                        inserted = conn.execute("INSERT OR IGNORE INTO feature_votes(feature,email,created_at) VALUES ('macos',?,?)", (email, stamp(utc_now()))).rowcount
+                        count = conn.execute("SELECT COUNT(*) FROM feature_votes WHERE feature='macos'").fetchone()[0]
+                    return self._json(200, {"count": count, "created": bool(inserted)})
+                except (ValueError, TypeError, json.JSONDecodeError):
+                    return self._error(400, "Informe um e-mail válido")
+                except (OSError, sqlite3.Error):
+                    return self._error(503, "Votação temporariamente indisponível")
             if self.path in ("/api/push/subscribe", "/api/push/unsubscribe", "/api/push/test"):
                 return self._push_post()
             if self.path in ("/api/adm/notifications", "/api/adm/notifications/test"):
@@ -947,7 +979,17 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
                           "/icons/radar-192.png": ("icons/radar-192.png", "image/png"),
                           "/icons/radar-512.png": ("icons/radar-512.png", "image/png")}
-                if parsed.path == "/api/push/status":
+                if parsed.path == "/api/votes/macos":
+                    with closing(sqlite3.connect(db_path, timeout=5)) as conn:
+                        count = conn.execute("SELECT COUNT(*) FROM feature_votes WHERE feature='macos'").fetchone()[0]
+                    return self._json(200, {"count": count})
+                elif parsed.path == "/api/adm/votes":
+                    if not self._local_admin() or self.client_address[0] not in ('127.0.0.1', '::1'):
+                        return self._error(403, "Requisicao nao autorizada")
+                    with closing(sqlite3.connect(db_path, timeout=5)) as conn:
+                        rows = conn.execute("SELECT email,created_at FROM feature_votes WHERE feature='macos' ORDER BY created_at DESC").fetchall()
+                    return self._json(200, {"votes": [{"email": row[0], "created_at": row[1]} for row in rows]})
+                elif parsed.path == "/api/push/status":
                     return self._json(200, web_push_service.status())
                 elif parsed.path == "/api/notifications/feed":
                     query = urllib.parse.parse_qs(parsed.query)
