@@ -42,6 +42,7 @@
       padding: 6px 12px; font-size: .82rem; color: #a7cbd3; white-space: nowrap; }
     .badge.warn { border-color: #755531; background: #302414; color: #f7ca8a; }
     button.health-error, button.health-error:hover { border-color: #ff7676; background: #3c2323; color: #ff9b92; }
+    button.health-partial, button.health-partial:hover { border-color: #ffdb45; background: #332f17; color: #ffdb45; }
     .panel { background: #101d2c; border: 1px solid #26384a; border-radius: 16px; }
     .eyebrow { color: #88a5b6; text-transform: uppercase; letter-spacing: .12em; font-size: .73rem; font-weight: 700; }
     .grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin: 14px 0 22px; }
@@ -146,6 +147,7 @@
     th, td { padding: 10px 12px 10px 0; border-bottom: 1px solid #243748; }
     td:last-child, th:last-child { padding-right: 0; }
     .ok { color: #57d9c8; } .bad { color: #f3af73; }
+    .history td.partial { color: #ffdb45; }
     .meta { margin-top: 22px; align-items: flex-start; color: #7f9bad; font-size: .78rem; }
     #error { display: none; margin: 0 0 14px; padding: 10px 14px; border-radius: 8px;
       background: #3c2323; color: #ffd2c8; }
@@ -620,7 +622,7 @@
       const tr=document.createElement('tr');
       const values=[dateText(run.calculated_at),run.state,run.requests ?? '—',(run.regions||[]).join(', ') || '—',(run.errors||[]).length];
       values.forEach((value,i)=>{const td=document.createElement('td'); td.textContent=value;
-        if(i===1) td.className=run.state==='INDISPONIVEL'?'bad':'ok'; tr.append(td);});
+        if(i===1) td.className=run.state==='INDISPONIVEL'?'bad':['PARCIAL','PRELIMINAR'].includes(run.state)?'partial':'ok'; tr.append(td);});
       body.append(tr);
     }
   }
@@ -743,7 +745,9 @@
     if (healthPageError!==null) details.push(healthText('Falha ao atualizar o painel: ','Dashboard update failed: ')+healthPageError);
     const button=$('health'), list=$('health-errors');
     button.hidden=!(healthPageError!==null || healthStatus && (!healthStatus.current || healthStatus.partial));
-    button.textContent=healthText('Erro','Error');
+    const partial=healthPageError===null && healthStatus?.current && !!healthStatus.partial;
+    button.className=partial?'badge health-partial':'badge health-error';
+    button.textContent=partial?healthText('Parcial','Partial'):healthText('Erro','Error');
     list.replaceChildren();
     for (const detail of details) { const item=document.createElement('li'); item.textContent=detail; list.append(item); }
   }

@@ -52,7 +52,8 @@ test('healthy collection hides the button; partial failures expose original deta
   app.context.status.last_run.coverage.errors = ['netflows AF: HTTP 429', '<script>bad</script>'];
   app.run('renderHealth(status)');
   assert.equal(app.ids.health.hidden, false);
-  assert.equal(app.ids.health.textContent, 'Erro');
+  assert.equal(app.ids.health.textContent, 'Parcial');
+  assert.equal(app.ids.health.className, 'badge health-partial');
   assert.ok(app.ids['health-errors'].children.some(n => n.textContent === 'netflows AF: HTTP 429'));
   assert.ok(app.ids['health-errors'].children.some(n => n.textContent === '<script>bad</script>'));
   app.ids.health.listeners.click();
@@ -92,6 +93,39 @@ test('fast status updates cannot hide a full dashboard failure; recovery clears 
   assert.ok(app.ids['health-errors'].children.some(n => n.textContent === 'Dashboard update failed: HTTP 503'));
   app.run('healthPageError=null; updateHealthError()');
   assert.equal(app.ids.health.hidden, true);
+});
+
+test('partial collection is yellow in both languages; dashboard failures and stale data take precedence', () => {
+  for (const english of [false, true]) {
+    const app = setup(english);
+    app.context.status = {interval_seconds: 900, last_run: {
+      calculated_at: new Date().toISOString(), state: 'PARCIAL', coverage: {errors: ['netflows AS: HTTP 429']}}, os: {}};
+    app.run('renderHealth(status)');
+    assert.equal(app.ids.health.textContent, english ? 'Partial' : 'Parcial');
+    assert.equal(app.ids.health.className, 'badge health-partial');
+    app.run("healthPageError='HTTP 503'; updateHealthError(); renderHealth(status)");
+    assert.equal(app.ids.health.textContent, english ? 'Error' : 'Erro');
+    assert.equal(app.ids.health.className, 'badge health-error');
+    app.context.status.last_run.calculated_at = '2020-01-01T00:00:00Z';
+    app.run('healthPageError=null; renderHealth(status)');
+    assert.equal(app.ids.health.className, 'badge health-error');
+    app.context.status.last_run.calculated_at = new Date().toISOString();
+    app.context.status.last_run.state = 'INDISPONIVEL';
+    app.run('renderHealth(status)');
+    assert.equal(app.ids.health.className, 'badge health-error');
+  }
+});
+
+test('collection history assigns yellow only to partial or preliminary states', () => {
+  const app = setup();
+  app.ids['run-rows'] = app.context.document.createElement('tbody');
+  const runsStart = script.indexOf('  function renderRuns(runs)');
+  const runsEnd = script.indexOf('  function renderAlerts(alerts)', runsStart);
+  vm.runInContext(script.slice(runsStart, runsEnd), app.context);
+  app.context.runs = ['OK', 'PARCIAL', 'PRELIMINAR', 'INDISPONIVEL'].map(state => ({state, errors: []}));
+  app.run('renderRuns(runs)');
+  assert.deepEqual(app.ids['run-rows'].children.map(row => row.children[1].className), ['ok', 'partial', 'partial', 'bad']);
+  assert.deepEqual(app.ids['run-rows'].children.map(row => row.children[1].textContent), ['OK', 'PARCIAL', 'PRELIMINAR', 'INDISPONIVEL']);
 });
 
 test('OS collection status uses the selected language in healthy, waiting and error states', () => {
