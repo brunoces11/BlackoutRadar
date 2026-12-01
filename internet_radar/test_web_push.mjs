@@ -10,8 +10,8 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 async function browser({ ios = false, standalone = false, permission = 'granted' } = {}) {
   const elements = new Map();
-  for (const id of ['push-toggle', 'push-test', 'push-feedback', 'notification-settings']) {
-    elements.set(id, { disabled: true, textContent: '', events: {}, addEventListener(name, fn) { this.events[name] = fn; } });
+  for (const id of ['push-toggle', 'push-test', 'push-feedback', 'notification-settings', 'push-controls', 'push-controls-ios']) {
+    elements.set(id, { disabled: true, textContent: '', events: {}, children: [], append(child) { this.children.push(child); }, addEventListener(name, fn) { this.events[name] = fn; } });
   }
   const calls = [], store = new Map();
   let sub = null;
@@ -45,13 +45,25 @@ async function browser({ ios = false, standalone = false, permission = 'granted'
 
 test('iPhone explains Home Screen and requests no permission automatically', async () => {
   const { elements, calls } = await browser({ ios: true });
+  assert.deepEqual(elements.get('push-controls-ios').children, [elements.get('push-controls')]);
   assert.match(elements.get('push-feedback').textContent, /Tela de Início/);
   assert.equal(elements.get('push-toggle').disabled, true);
   assert.equal(calls.length, 0);
 });
 
+test('installed iPhone uses the same activation and test controls in the iOS column', async () => {
+  const { elements, calls } = await browser({ ios: true, standalone: true });
+  assert.deepEqual(elements.get('push-controls-ios').children, [elements.get('push-controls')]);
+  assert.equal(elements.get('push-toggle').disabled, false);
+  await elements.get('push-toggle').events.click();
+  await elements.get('push-test').events.click();
+  assert.ok(calls.find(c => c[0] === '/api/push/subscribe'));
+  assert.ok(calls.find(c => c[0] === '/api/push/test'));
+});
+
 test('permission is requested in the click gesture; subscribe, own test and unsubscribe', async () => {
   const { elements, calls } = await browser();
+  assert.equal(elements.get('push-controls-ios').children.length, 0);
   assert.equal(elements.get('push-toggle').disabled, false);
   assert.equal(calls.some(c => c[0] === 'permission'), false);
   const action = elements.get('push-toggle').events.click();

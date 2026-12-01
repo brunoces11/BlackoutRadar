@@ -6,10 +6,12 @@
   const keyName = 'blackout-radar-push-token';
   let registration, config, active = false, busy = false;
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (ios) document.getElementById('push-controls-ios').append(document.getElementById('push-controls'));
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  const message = text => { status.textContent = text; };
+  const translate = text => window.RadarI18n?.t(text) || text;
+  const message = text => { status.textContent = translate(text); };
   const buttons = () => {
-    toggle.textContent = active ? 'Desativar neste dispositivo' : 'Ativar neste dispositivo';
+    toggle.textContent = translate(active ? 'Desativar neste dispositivo' : 'Ativar neste dispositivo');
     toggle.disabled = busy || !registration || !config?.enabled;
     test.disabled = busy || !active;
   };

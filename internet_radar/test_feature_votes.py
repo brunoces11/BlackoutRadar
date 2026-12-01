@@ -31,7 +31,17 @@ class FeatureVoteTests(unittest.TestCase):
                             return json.load(response)
                     self.assertEqual(vote('  USER@Example.com '), {'count': 1, 'created': True})
                     self.assertEqual(vote('user@example.com'), {'count': 1, 'created': False})
-                    for email, header, code in [('bad', headers, 400), ('a@example.com', {}, 403)]:
+                    localhost_headers = dict(headers, Origin=f'http://localhost:{server.server_port}')
+                    self.assertEqual(vote('user@example.com', localhost_headers), {'count': 1, 'created': False})
+                    with patch.object(radar, 'config_value', return_value='https://radar.example.com/'):
+                        with self.assertRaises(HTTPError) as error:
+                            vote('user@example.com', localhost_headers)
+                        self.assertEqual(error.exception.code, 403)
+                        error.exception.close()
+                        public_headers = dict(headers, Origin='https://radar.example.com')
+                        self.assertEqual(vote('user@example.com', public_headers), {'count': 1, 'created': False})
+                    for email, header, code in [('bad', headers, 400), ('a@example.com', {}, 403),
+                                                ('a@example.com', dict(headers, Origin='https://untrusted.example'), 403)]:
                         with self.assertRaises(HTTPError) as error:
                             vote(email, header)
                         self.assertEqual(error.exception.code, code)
