@@ -29,6 +29,12 @@ test('incidence chart zooms on its axis and pans through available history', () 
   context.data = {days:90, labels:Array.from({length:90},(_,i)=>`dia ${i}`),
     anomalies:Array.from({length:90},(_,i)=>i%5), outages:Array(90).fill(0)};
   vm.runInContext('timelineHistory=data; resetTimelineView(); bindTimeline()', context);
+  assert.match(chart.textContent, /^Média visível:/);
+  context.RadarI18n = {english: true};
+  vm.runInContext('drawChart(data)', context);
+  assert.match(chart.textContent, /^Visible average: .* anomalies\/day · .* outages\/day$/);
+  context.RadarI18n.english = false;
+  vm.runInContext('drawChart(data)', context);
   const view = () => JSON.parse(vm.runInContext('JSON.stringify(timelineView)', context));
   const pointer = (x,y) => ({clientX:x, clientY:y, button:0, pointerId:1, preventDefault() {}});
   assert.deepEqual(view(), {start:60,end:89});

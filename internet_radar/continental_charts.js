@@ -325,8 +325,9 @@
       updateView();
       const note = document.getElementById('continents-health');
       const ready = Object.values(payload.sources).every(data => data.ready === data.series.length);
-      note.textContent = ready ? `Atualizado: ${dateText(payload.times.at(-1))}` :
-        `NetFlows ${payload.sources.netflows.ready}/6 · HTTP ${payload.sources.http.ready}/6 atualizados`;
+      const english = globalThis.RadarI18n?.english === true;
+      note.textContent = ready ? `${english ? 'Updated' : 'Atualizado'}: ${dateText(payload.times.at(-1))}` :
+        `NetFlows ${payload.sources.netflows.ready}/6 · HTTP ${payload.sources.http.ready}/6 ${english ? 'updated' : 'atualizados'}`;
       note.title = Object.entries(payload.sources).flatMap(([source, data]) =>
         data.series.filter(s => s.error).map(s => `${source} · ${s.label}: ${s.error}`)).join('\n');
       const legend = document.getElementById('continent-legend');
@@ -336,7 +337,8 @@
         button.setAttribute('aria-pressed', String(!hidden.has(series.code)));
         button.style.setProperty('--continent-color', series.color);
         const swatch = document.createElement('i'); swatch.setAttribute('aria-hidden', 'true');
-        const label = document.createElement('span'); label.textContent = series.label;
+        const names = {NA: 'North America', SA: 'South America', EU: 'Europe', AF: 'Africa', AS: 'Asia', OC: 'Oceania'};
+        const label = document.createElement('span'); label.textContent = english ? (names[series.code] || series.label) : series.label;
         button.append(swatch, label);
         button.onclick = () => { hidden.has(series.code) ? hidden.delete(series.code) : hidden.add(series.code); render(); };
         legend.append(button);

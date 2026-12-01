@@ -62,7 +62,17 @@ async function testInteraction() {
     expand.listeners.click();
     assert.equal(body.children.length, 10);
     assert.equal(expand.attributes['aria-expanded'], 'false');
-  } finally { global.setInterval = timer; }
+    assert.equal(expand.textContent, 'Expandir para 30 países ▾');
+    assert.match(health.textContent, /Hora de referência:/);
+    global.RadarI18n = {english: true};
+    init();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(expand.textContent, 'Expand to 30 countries ▾');
+    assert.match(health.textContent, /Reference hour:/);
+    assert.match(health.textContent, /30\/30 countries with complete data/);
+    expand.listeners.click();
+    assert.equal(expand.textContent, 'Collapse to 10 countries ▴');
+  } finally { global.setInterval = timer; delete global.RadarI18n; }
 }
 
 testInteraction().then(() => console.log('Country traffic UI: OK')).catch(error => {

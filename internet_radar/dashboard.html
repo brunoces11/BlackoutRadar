@@ -458,12 +458,15 @@
     yHint.textContent='Arraste para cima para ampliar; para baixo para compactar (9–50 incidências). Setas ↑/↓ ajustam a escala; duplo clique restaura.';
     yHandle.append(yHint);
     ContinentalCharts.timeSync.refresh('incidents');
-    const average=$('average'), unit=data.days===1?'hora':'dia';
+    const average=$('average'), english=typeof RadarI18n!=='undefined' && RadarI18n.english;
+    const unit=data.days===1?(english?'hour':'hora'):(english?'day':'dia');
     const mean=field=>{
       const values=data[field].slice(Math.max(start,Math.ceil(timelineView.start)),Math.max(start,Math.floor(timelineView.end)+1));
       return values.length?(values.reduce((a,b)=>a+b,0)/values.length).toFixed(2).replace('.',','):'—';
     };
-    if (average) average.textContent=`Média visível: ${mean('anomalies')} anomalias/${unit} · ${mean('outages')} interrupções/${unit}`;
+    if (average) average.textContent=english ?
+      `Visible average: ${mean('anomalies')} anomalies/${unit} · ${mean('outages')} outages/${unit}` :
+      `Média visível: ${mean('anomalies')} anomalias/${unit} · ${mean('outages')} interrupções/${unit}`;
   }
   function timelineFrame() {
     if (!timelineHistory?.buckets || !timelineView) return null;
@@ -643,8 +646,9 @@
     lastOSNotification=Math.max(0,...(data?.pending_items || []).map(item=>item.notification_id || 0));
     $('os-acknowledge').disabled=!ready || data.pending===0 || !lastOSNotification;
     const systems=data?.systems || [];
-    $('os-health').textContent=data?.error?'Coleta indisponível: '+data.error:
-      systems.length && systems.every(item=>item.available)?'Horas completas · atualização a cada ciclo':'Aguardando dados válidos e recentes';
+    $('os-health').textContent=data?.error?healthText('Coleta indisponível: ','Collection unavailable: ')+data.error:
+      systems.length && systems.every(item=>item.available)?healthText('Horas completas · atualização a cada ciclo','Complete hours · updated every cycle'):
+        healthText('Aguardando dados válidos e recentes','Awaiting valid, recent data');
     $('os-limits').replaceChildren();
     for (const card of document.querySelectorAll('.os-card')) {
       const item=systems.find(system=>system.os===card.dataset.os) || {available:false};
@@ -702,10 +706,10 @@
     const collected=timestamp?new Date(timestamp):null;
     const valid=collected && Number.isFinite(collected.getTime());
     updated.dateTime=valid?collected.toISOString():'';
-    updated.textContent=valid?'Última atualização: '+collected.toLocaleString('pt-BR', {
+    updated.textContent=valid?healthText('Última atualização: ','Last update: ')+collected.toLocaleString('pt-BR', {
       timeZone:status.timezone || timezone, year:'numeric', month:'2-digit', day:'2-digit',
       hour:'2-digit', minute:'2-digit', second:'2-digit', timeZoneName:'shortOffset'
-    }):'Última atualização: aguardando coleta';
+    }):healthText('Última atualização: aguardando coleta','Last update: awaiting collection');
     const age=run?(Date.now()-new Date(run.calculated_at).getTime())/1000:Infinity;
     const current=!!run && age<=status.interval_seconds*1.5 && run.state!=='INDISPONIVEL';
     const partial=current && (run.coverage?.errors?.length || ['PARCIAL','PRELIMINAR'].includes(run.state) || status.os?.error);
@@ -733,7 +737,7 @@
         const events=run.components?.events_24h || {};
         $('new-anomalies').textContent=events.new ?? '—';
         $('active-events').textContent=events.active ?? '—';
-        $('source-update').textContent='Fonte atualizada: '+dateText(run.coverage?.source_last_updated_at);
+        $('source-update').textContent=healthText('Fonte atualizada: ','Source updated: ')+dateText(run.coverage?.source_last_updated_at);
       }
       clearTimelineDrag();
       timelineDailyHistory=dailyHistory; timelineHourlyHistory=hourlyHistory;
@@ -755,7 +759,7 @@
       else ContinentalCharts.timeSync.refresh('incidents',true);
       renderRuns(runs);
       healthPageError=null; updateHealthError();
-      $('updated').textContent='Painel atualizado: '+dateText(new Date().toISOString());
+      $('updated').textContent=healthText('Painel atualizado: ','Dashboard updated: ')+dateText(new Date().toISOString());
       if (!alertsAvailable) {
         $('error').textContent='O servidor ainda está na versão anterior. Reinicie o script Python para ativar os alertas.';
         $('error').style.display='block';
@@ -765,7 +769,7 @@
       $('error').textContent='Falha ao atualizar o painel: '+error.message;
       $('error').style.display='block';
       healthPageError=error.message || String(error); updateHealthError();
-      $('os-health').textContent='Painel sem atualização';
+      $('os-health').textContent=healthText('Painel sem atualização','Dashboard not updated');
       $('acknowledge').disabled=true; $('os-acknowledge').disabled=true;
       document.querySelectorAll('.os-card').forEach(card=>{
         card.dataset.level='unknown'; card.querySelector('.os-state').textContent='Sem atualização';

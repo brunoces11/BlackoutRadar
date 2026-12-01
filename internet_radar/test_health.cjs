@@ -69,9 +69,60 @@ test('fast status updates cannot hide a full dashboard failure; recovery clears 
   app.context.status = {interval_seconds: 900, timezone: 'UTC', last_run: {
     calculated_at: new Date().toISOString(), state: 'OK', coverage: {errors: []}}, os: {}};
   app.run("renderHealth(status); healthPageError='HTTP 503'; updateHealthError(); renderHealth(status)");
+  assert.match(app.ids['header-updated'].textContent, /^Last update: /);
   assert.equal(app.ids.health.hidden, false);
   assert.equal(app.ids.health.textContent, 'Error');
   assert.ok(app.ids['health-errors'].children.some(n => n.textContent === 'Dashboard update failed: HTTP 503'));
   app.run('healthPageError=null; updateHealthError()');
   assert.equal(app.ids.health.hidden, true);
+});
+
+test('OS collection status uses the selected language in healthy, waiting and error states', () => {
+  const app = setup(true);
+  const ids = app.ids;
+  for (const id of ['os-total', 'os-pending', 'os-acknowledge', 'os-health', 'os-limits', 'os-calibration']) {
+    ids[id] = {replaceChildren() {}, append() {}};
+  }
+  app.context.document.querySelectorAll = () => [];
+  app.context.numberText = String;
+  const osStart = script.indexOf('  function renderOS(data)');
+  assert.ok(osStart >= 0 && osStart < start);
+  vm.runInContext('let lastOSNotification=0;\n' + script.slice(osStart, start), app.context);
+  app.context.data = {total: 0, pending: 0, systems: [{available: true}]};
+  app.run('renderOS(data)');
+  assert.equal(ids['os-health'].textContent, 'Complete hours · updated every cycle');
+  app.context.data.systems[0].available = false;
+  app.run('renderOS(data)');
+  assert.equal(ids['os-health'].textContent, 'Awaiting valid, recent data');
+  app.context.data.error = 'HTTP 503';
+  app.run('renderOS(data)');
+  assert.equal(ids['os-health'].textContent, 'Collection unavailable: HTTP 503');
+  app.context.RadarI18n.english = false;
+  app.run('renderOS(data)');
+  assert.equal(ids['os-health'].textContent, 'Coleta indisponível: HTTP 503');
+});
+
+test('dashboard and source update labels follow the selected language after refresh', async () => {
+  const ids = {};
+  const status = {timezone: 'UTC', last_run: {coverage: {source_last_updated_at: 'source-time'}}};
+  const context = vm.createContext({
+    RadarI18n: {english: true},
+    $: id => ids[id] ||= {style: {}},
+    fetch: async url => ({ok: true, json: async () => url === '/api/status' ? status : {}}),
+    renderAlerts: () => true, renderOS() {}, renderHealth() {}, clearTimelineDrag() {},
+    resetTimelineView() {}, drawChart() {}, renderRuns() {}, updateHealthError() {},
+    dateText: value => value || '—', ContinentalCharts: {timeSync: {refresh() {}, sync() {}}},
+  });
+  vm.runInContext("let timelineRequest=0,days=30,timezone='UTC',timelineHistory=null,timelineView=null,timelineDailyHistory=null,timelineHourlyHistory=null,timelineSelectionPending=false,healthPageError=null; const healthText=(pt,en)=>RadarI18n.english?en:pt;", context);
+  const loadStart = script.indexOf('  async function load()');
+  const loadEnd = script.indexOf('  async function refreshAlerts()', loadStart);
+  assert.ok(loadStart >= 0 && loadEnd > loadStart);
+  vm.runInContext(script.slice(loadStart, loadEnd), context);
+  await vm.runInContext('load()', context);
+  assert.equal(ids['source-update'].textContent, 'Source updated: source-time');
+  assert.match(ids.updated.textContent, /^Dashboard updated: /);
+  context.RadarI18n.english = false;
+  await vm.runInContext('load()', context);
+  assert.equal(ids['source-update'].textContent, 'Fonte atualizada: source-time');
+  assert.match(ids.updated.textContent, /^Painel atualizado: /);
 });

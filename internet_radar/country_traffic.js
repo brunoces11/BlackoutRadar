@@ -37,6 +37,7 @@
     const expand = document.getElementById('country-expand');
     const health = document.getElementById('country-health');
     let data = null, expanded = false, loading = false;
+    const english = () => globalThis.RadarI18n?.english === true;
     function cell(row, text, className) {
       const td = document.createElement('td');
       if (className) td.className = className;
@@ -76,13 +77,15 @@
       }
       expand.disabled = countries.length <= 10;
       expand.setAttribute('aria-expanded', String(expanded && countries.length > 10));
-      expand.textContent = expanded ? 'Recolher para 10 países ▴' : 'Expandir para 30 países ▾';
+      expand.textContent = english() ? (expanded ? 'Collapse to 10 countries ▴' : 'Expand to 30 countries ▾') :
+        (expanded ? 'Recolher para 10 países ▴' : 'Expandir para 30 países ▾');
       const timezone = data?.timezone;
-      const parts = [data?.fresh ? `Hora de referência: ${dateText(data.current_hour, timezone)}` : 'Hora de referência indisponível ou atrasada'];
-      if (data?.reference_start && data?.reference_end) parts.push(`Ranking: ${dateText(data.reference_start, timezone)} a ${dateText(data.reference_end, timezone)}`);
-      else if (data?.reference_end) parts.push(`Ranking de 90 dias até ${dateText(data.reference_end, timezone)}`);
-      parts.push(`${data?.ready || 0}/${data?.total || 30} países com dados completos`);
-      if (data?.error) parts.push(`Coleta parcial: ${data.error}`);
+      const parts = [data?.fresh ? `${english() ? 'Reference hour' : 'Hora de referência'}: ${dateText(data.current_hour, timezone)}` :
+        (english() ? 'Reference hour unavailable or delayed' : 'Hora de referência indisponível ou atrasada')];
+      if (data?.reference_start && data?.reference_end) parts.push(`Ranking: ${dateText(data.reference_start, timezone)} ${english() ? 'to' : 'a'} ${dateText(data.reference_end, timezone)}`);
+      else if (data?.reference_end) parts.push(`${english() ? '90-day ranking through' : 'Ranking de 90 dias até'} ${dateText(data.reference_end, timezone)}`);
+      parts.push(`${data?.ready || 0}/${data?.total || 30} ${english() ? 'countries with complete data' : 'países com dados completos'}`);
+      if (data?.error) parts.push(`${english() ? 'Partial collection' : 'Coleta parcial'}: ${data.error}`);
       health.textContent = parts.join(' · ');
     }
     async function load() {
@@ -94,7 +97,8 @@
         data = await response.json(); render();
       } catch (error) {
         data = null; render();
-        health.textContent = `Falha ao atualizar países: ${error.message}. Aguardando nova coleta.`;
+        health.textContent = english() ? `Failed to update countries: ${error.message}. Awaiting the next collection.` :
+          `Falha ao atualizar países: ${error.message}. Aguardando nova coleta.`;
       } finally { loading = false; }
     }
     expand.addEventListener('click', () => { expanded = !expanded; render(); });

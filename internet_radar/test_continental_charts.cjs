@@ -256,4 +256,20 @@ test('plot panning and axis zoom synchronize both charts without hover panels', 
   roots[0].onpointerdown(pointer(260, 70)); roots[0].onpointermove(pointer(500, 70)); roots[0].onpointerup(pointer(500, 70));
   roots.forEach(root => assert.equal(transform(root), 'matrix(1 0 0 1 0 0)'));
   roots.forEach(root => assert.ok(tickLabels(root).every(label => /\d{2}\/\d{2}\/\d{2}/.test(label))));
+  const previousLanguage = global.RadarI18n;
+  try {
+    global.RadarI18n = {english: true};
+    await refresh();
+    assert.match(ids['continents-health'].textContent, /^Updated:/);
+    assert.deepEqual(ids['continent-legend'].children.map(item => item.children[1].textContent),
+      ['North America', 'South America', 'Europe', 'Africa', 'Asia', 'Oceania']);
+    global.RadarI18n = {english: false};
+    await refresh();
+    assert.match(ids['continents-health'].textContent, /^Atualizado:/);
+    assert.deepEqual(ids['continent-legend'].children.map(item => item.children[1].textContent),
+      ['NA', 'SA', 'EU', 'AF', 'AS', 'OC']);
+  } finally {
+    if (previousLanguage === undefined) delete global.RadarI18n;
+    else global.RadarI18n = previousLanguage;
+  }
 });
