@@ -126,7 +126,7 @@
     @media (max-width: 1100px) { .os-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
     @media (max-width: 740px) { .os-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
     .chart-panel, .history { padding: 22px 24px; margin-top: 14px; }
-    .chart-panel { padding: 16.5px 18px; }
+    .chart-panel { padding: 16.5px 18px; display: flex; flex-direction: column; }
     #chart { user-select: none; touch-action: none; }
     #chart[data-dragging="pan"] { cursor: grabbing; }
     h1, h2 { margin: 0; }
@@ -237,7 +237,7 @@
     .country-legend { display: flex; flex-wrap: wrap; gap: 5px 14px; font-size: .77rem; color: #a9bdcc; }
     .country-legend span { white-space: nowrap; }
     .country-meta { margin: 4px 0 0; font-size: .77rem; line-height: 1.3; color: #93aabd; }
-    .chart-panel #chart { min-height: 0; margin: 10px 0 3px; }
+    .chart-panel #chart { min-height: 0; flex: 1 1 auto; margin: 10px 0 3px; }
     .chart-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
     .chart-footer { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; min-width: 0; }
     .chart-panel .legend { display: inline-flex; flex: none; gap: 12px; font-size: .76rem; }
@@ -322,7 +322,7 @@
         <button data-days="1">24h</button><button data-days="7">7 dias</button>
         <button data-days="30" class="active">30 dias</button><button data-days="90">90 dias</button><button data-days="186">6 meses</button><button data-days="365">1 ano</button>
       </div></div></div>
-    <svg id="chart" viewBox="0 0 900 230" role="img" tabindex="0" aria-label="Gráfico temporal de anomalias e interrupções; arraste o gráfico para navegar no tempo, o eixo X para ajustar o tempo e o eixo Y para ajustar de 9 a 50 incidências; expansão automática acima de 50; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
+    <svg id="chart" viewBox="0 0 900 230" preserveAspectRatio="none" role="img" tabindex="0" aria-label="Gráfico temporal de anomalias e interrupções; arraste o gráfico para navegar no tempo, o eixo X para ajustar o tempo e o eixo Y para ajustar de 9 a 50 incidências; expansão automática acima de 50; duplo clique restaura; teclado: setas, mais, menos e Home"></svg>
     <div class="chart-footer">
     <div class="muted" id="average">Média no período: —</div>
     <p class="footnote">Arraste Y: 9 a 50; acima, escala automática. Zero não comprova ausência de problemas.</p>
