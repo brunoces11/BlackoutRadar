@@ -19,9 +19,9 @@
     header, .section-head, .legend, .meta { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
     header { margin-bottom: 28px; }
     .header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-left: auto; }
-    .language-option { padding: 4px; display: inline-flex; align-items: center; background: transparent; border-color: transparent; }
-    .language-option[aria-current="true"] { border-color: #41d8cc; }
-    .language-option img { width: 24px; height: 24px; display: block; }
+    .language-option, .language-option:hover { padding: 4px; display: inline-flex; align-items: center; background: transparent; border-color: transparent; border-radius: 0; }
+    .language-option img { width: 24px; height: auto; display: block; }
+    .language-option[aria-current="true"] img { outline: 2px solid #fff; outline-offset: 0; border-radius: 0; }
     .header-brand { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; min-width: 0; }
     .header-updated { color: #a2acb8; font-size: .75rem; font-weight: 400; line-height: 1.4; font-variant-numeric: tabular-nums; }
     @media (max-width: 740px) { header { flex-wrap: wrap; gap: 8px 12px; } }
