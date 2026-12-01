@@ -707,7 +707,7 @@
     const valid=collected && Number.isFinite(collected.getTime());
     updated.dateTime=valid?collected.toISOString():'';
     updated.textContent=valid?healthText('Última atualização: ','Last update: ')+collected.toLocaleString('pt-BR', {
-      timeZone:status.timezone || timezone, year:'numeric', month:'2-digit', day:'2-digit',
+      year:'numeric', month:'2-digit', day:'2-digit',
       hour:'2-digit', minute:'2-digit', second:'2-digit', timeZoneName:'shortOffset'
     }):healthText('Última atualização: aguardando coleta','Last update: awaiting collection');
     const age=run?(Date.now()-new Date(run.calculated_at).getTime())/1000:Infinity;

@@ -25,6 +25,23 @@ function setup(english = false) {
   return {ids, run: code => vm.runInContext(code, context), context};
 }
 
+test('last collection uses the client timezone for both languages', () => {
+  const timestamp = '2026-12-01T20:30:00Z';
+  const expected = new Date(timestamp).toLocaleString('pt-BR', {
+    year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit',
+    second:'2-digit', timeZoneName:'shortOffset'
+  });
+  for (const english of [false, true]) {
+    const app = setup(english);
+    app.context.status = {interval_seconds: 900, timezone: 'Pacific/Honolulu',
+      last_run: {calculated_at: timestamp, state: 'OK', coverage: {errors: []}}, os: {}};
+    app.run('renderHealth(status)');
+    assert.equal(app.ids['header-updated'].textContent,
+      (english ? 'Last update: ' : 'Última atualização: ') + expected);
+    assert.equal(app.ids['header-updated'].dateTime, '2026-12-01T20:30:00.000Z');
+  }
+});
+
 test('healthy collection hides the button; partial failures expose original details in a safe modal', () => {
   const app = setup();
   app.context.status = {interval_seconds: 900, timezone: 'UTC', last_run: {
