@@ -35,6 +35,7 @@
     .badge { border: 1px solid #244050; background: #102334; border-radius: 999px;
       padding: 6px 12px; font-size: .82rem; color: #a7cbd3; white-space: nowrap; }
     .badge.warn { border-color: #755531; background: #302414; color: #f7ca8a; }
+    button.health-error, button.health-error:hover { border-color: #ff7676; background: #3c2323; color: #ff9b92; }
     .panel { background: #101d2c; border: 1px solid #26384a; border-radius: 16px; }
     .eyebrow { color: #88a5b6; text-transform: uppercase; letter-spacing: .12em; font-size: .73rem; font-weight: 700; }
     .grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin: 14px 0 22px; }
@@ -259,7 +260,8 @@
 </head>
 <body>
 <div class="shell">
-  <header><div class="header-brand"><div class="brand"><svg class="brand-mark" viewBox="0 0 32 32" role="img" aria-labelledby="brand-service-status" data-service-state="checking" focusable="false" xmlns="http://www.w3.org/2000/svg"><title id="brand-service-status">Verificando serviço…</title><path class="brand-orbit" d="M25.9 6.1C23.45 3.25 19.7 1.37 15.74 1.21C11.78 1.05 7.68 2.64 4.82 5.58C1.97 8.51 0.44 12.72 0.74 16.8C1.04 20.88 3.16 24.74 6.29 27.16C9.43 29.59 13.51 30.55 17.22 29.95C13.46 29.99 9.85 28.46 7.34 25.97C4.82 23.48 3.39 20.07 3.3 16.67C3.21 13.26 4.44 9.88 6.7 7.33C8.96 4.78 12.24 3.09 15.77 2.8C19.3 2.51 23.05 3.65 25.9 6.1Z" fill="#41d8cc"/><path d="M18.5 2.5 8.8 16.8H15L12.8 29.5 24.5 13.8H17.4Z" fill="#ffdb45"/></svg><div>Blackout <span>Radar</span></div></div><time class="header-updated" id="header-updated" title="Data e hora do último ciclo de coleta registrado no sistema">Última atualização: aguardando coleta</time></div><div class="header-actions"><button type="button" class="language-option" id="lang-pt" aria-label="Português" title="Português"><img src="/icons/flag-brazil.svg" alt="" aria-hidden="true"></button><button type="button" class="language-option" id="lang-en" aria-label="English" title="English"><img src="/icons/flag-usa.svg" alt="" aria-hidden="true"></button><span class="badge" id="health">Carregando…</span></div></header>
+  <header><div class="header-brand"><div class="brand"><svg class="brand-mark" viewBox="0 0 32 32" role="img" aria-labelledby="brand-service-status" data-service-state="checking" focusable="false" xmlns="http://www.w3.org/2000/svg"><title id="brand-service-status">Verificando serviço…</title><path class="brand-orbit" d="M25.9 6.1C23.45 3.25 19.7 1.37 15.74 1.21C11.78 1.05 7.68 2.64 4.82 5.58C1.97 8.51 0.44 12.72 0.74 16.8C1.04 20.88 3.16 24.74 6.29 27.16C9.43 29.59 13.51 30.55 17.22 29.95C13.46 29.99 9.85 28.46 7.34 25.97C4.82 23.48 3.39 20.07 3.3 16.67C3.21 13.26 4.44 9.88 6.7 7.33C8.96 4.78 12.24 3.09 15.77 2.8C19.3 2.51 23.05 3.65 25.9 6.1Z" fill="#41d8cc"/><path d="M18.5 2.5 8.8 16.8H15L12.8 29.5 24.5 13.8H17.4Z" fill="#ffdb45"/></svg><div>Blackout <span>Radar</span></div></div><time class="header-updated" id="header-updated" title="Data e hora do último ciclo de coleta registrado no sistema">Última atualização: aguardando coleta</time></div><div class="header-actions"><button type="button" class="language-option" id="lang-pt" aria-label="Português" title="Português"><img src="/icons/flag-brazil.svg" alt="" aria-hidden="true"></button><button type="button" class="language-option" id="lang-en" aria-label="English" title="English"><img src="/icons/flag-usa.svg" alt="" aria-hidden="true"></button><button class="badge health-error" id="health" type="button" aria-haspopup="dialog" aria-controls="health-dialog" hidden>Erro</button></div></header>
+  <dialog class="event-dialog" id="health-dialog" aria-labelledby="health-dialog-title"><div class="event-head"><h3 id="health-dialog-title">Detalhes do erro de coleta</h3><form method="dialog"><button type="submit" aria-label="Fechar detalhes do erro">Fechar</button></form></div><ul id="health-errors"></ul><p>Este aviso indica uma falha na coleta ou na atualização do painel. Não confirma uma interrupção real da internet. Os dados exibidos podem estar incompletos ou desatualizados.</p></dialog>
   <details class="panel notification-settings" id="notification-settings">
     <summary>Notificações no celular e no Windows</summary>
     <p>Receba novos alertas neste dispositivo. O som do Web Push depende das configurações do aparelho. Para os três sons com repetição a cada minuto, use o cliente Windows.</p>
@@ -662,6 +664,38 @@
     }
     $('os-calibration').textContent=data?.calibrated_at?'Calibração registrada: '+dateText(data.calibrated_at)+' · amostra de oito semanas.':'Aguardando calibração.';
   }
+  let healthStatus=null, healthPageError=null;
+  const healthText=(pt,en)=>typeof RadarI18n!=='undefined' && RadarI18n.english?en:pt;
+  function updateHealthError() {
+    const details=[];
+    if (healthStatus) {
+      const {status,current,partial}=healthStatus, run=status.last_run;
+      if (!run) details.push(healthText('Ainda não existe uma coleta registrada.','No collection has been recorded yet.'));
+      else {
+        if ((!current || partial) && run.state) details.push(healthText('Estado do último ciclo: ','Last cycle state: ')+String(run.state));
+        if (!current) {
+          if (run.state==='INDISPONIVEL') details.push(healthText('O último ciclo está indisponível.','The last collection cycle is unavailable.'));
+          const collected=run.calculated_at?new Date(run.calculated_at):null;
+          if (collected && Number.isFinite(collected.getTime())) {
+            const age=(Date.now()-collected.getTime())/1000;
+            if (!(age<=status.interval_seconds*1.5)) details.push(healthText('Última coleta: ','Last collection: ')+dateText(run.calculated_at)+healthText(' · intervalo configurado: ',' · configured interval: ')+status.interval_seconds+' s');
+          } else details.push(healthText('Data da última coleta indisponível ou inválida.','Last collection date is unavailable or invalid.'));
+        }
+        const errors=Array.isArray(run.coverage?.errors)?run.coverage.errors:[];
+        for (const error of errors) details.push(String(error));
+        if (status.os?.error && !errors.includes('OS: '+status.os.error)) details.push('OS: '+String(status.os.error));
+        if (partial && !errors.length && !status.os?.error) details.push(healthText('O último ciclo está parcial ou preliminar, sem detalhes adicionais.','The last cycle is partial or preliminary; no further details are available.'));
+      }
+      if (!run && status.os?.error) details.push('OS: '+String(status.os.error));
+    }
+    if (healthPageError!==null) details.push(healthText('Falha ao atualizar o painel: ','Dashboard update failed: ')+healthPageError);
+    const button=$('health'), list=$('health-errors');
+    button.hidden=!(healthPageError!==null || healthStatus && (!healthStatus.current || healthStatus.partial));
+    button.textContent=healthText('Erro','Error');
+    list.replaceChildren();
+    for (const detail of details) { const item=document.createElement('li'); item.textContent=detail; list.append(item); }
+  }
+  $('health').addEventListener('click',()=>{ if (!$('health-dialog').open) $('health-dialog').showModal(); });
   function renderHealth(status) {
     const run=status.last_run;
     const updated=$('header-updated'), timestamp=run?.calculated_at;
@@ -675,8 +709,8 @@
     const age=run?(Date.now()-new Date(run.calculated_at).getTime())/1000:Infinity;
     const current=!!run && age<=status.interval_seconds*1.5 && run.state!=='INDISPONIVEL';
     const partial=current && (run.coverage?.errors?.length || ['PARCIAL','PRELIMINAR'].includes(run.state) || status.os?.error);
-    $('health').textContent=current?(partial?'Coleta com falhas':'Coleta em dia'):'Coleta atrasada ou indisponível';
-    $('health').className='badge'+(!current || partial?' warn':'');
+    healthStatus={status, current, partial};
+    updateHealthError();
   }
   async function load() {
     const request=++timelineRequest, requestedDays=days;
@@ -720,6 +754,7 @@
       if (timelineSelectionPending) { timelineSelectionPending=false; ContinentalCharts.timeSync.sync('incidents'); }
       else ContinentalCharts.timeSync.refresh('incidents',true);
       renderRuns(runs);
+      healthPageError=null; updateHealthError();
       $('updated').textContent='Painel atualizado: '+dateText(new Date().toISOString());
       if (!alertsAvailable) {
         $('error').textContent='O servidor ainda está na versão anterior. Reinicie o script Python para ativar os alertas.';
@@ -729,7 +764,7 @@
       if (request!==timelineRequest) return;
       $('error').textContent='Falha ao atualizar o painel: '+error.message;
       $('error').style.display='block';
-      $('health').textContent='Painel sem atualização'; $('health').className='badge warn';
+      healthPageError=error.message || String(error); updateHealthError();
       $('os-health').textContent='Painel sem atualização';
       $('acknowledge').disabled=true; $('os-acknowledge').disabled=true;
       document.querySelectorAll('.os-card').forEach(card=>{

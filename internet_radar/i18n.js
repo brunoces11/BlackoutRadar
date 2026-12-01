@@ -6,6 +6,8 @@
     'Internet Radar · Tráfego por continente': 'Internet Radar · Traffic by continent',
     'Verificando serviço…': 'Checking service…', 'Última atualização: aguardando coleta': 'Last update: awaiting collection',
     'Português': 'Portuguese', 'Carregando…': 'Loading…', 'Aguardando coleta': 'Awaiting collection',
+    'Erro': 'Error', 'Detalhes do erro de coleta': 'Collection error details', 'Fechar detalhes do erro': 'Close error details',
+    'Este aviso indica uma falha na coleta ou na atualização do painel. Não confirma uma interrupção real da internet. Os dados exibidos podem estar incompletos ou desatualizados.': 'This notice indicates a collection or dashboard update failure. It does not confirm an actual internet outage. Displayed data may be incomplete or out of date.',
     'Aguardando calibração.': 'Awaiting calibration.', 'Média no período: —': 'Period average: —',
     'Expandir para 30 países ▾': 'Expand to 30 countries ▾',
     'Aguardando coleta de dados da Cloudflare Radar.': 'Awaiting Cloudflare Radar data collection.',
