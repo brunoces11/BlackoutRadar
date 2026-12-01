@@ -838,10 +838,17 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
     web_push_service = web_push_service or web_push.WebPushService(db_path, config_value)
 
     class Handler(BaseHTTPRequestHandler):
+        def _browser_post_allowed(self):
+            public_url = config_value("RADAR_PUBLIC_URL")
+            expected = {public_url.rstrip("/")} if public_url else {
+                f"http://127.0.0.1:{self.server.server_port}",
+                f"http://localhost:{self.server.server_port}",
+            }
+            return (self.headers.get("Origin") in expected
+                    and self.headers.get("X-Requested-With") == "blackout-radar")
+
         def _push_post(self):
-            expected = (config_value("RADAR_PUBLIC_URL") or f"http://127.0.0.1:{self.server.server_port}").rstrip("/")
-            if (self.headers.get("Origin") != expected
-                    or self.headers.get("X-Requested-With") != "blackout-radar"):
+            if not self._browser_post_allowed():
                 return self._error(403, "Requisição não autorizada")
             try:
                 size = int(self.headers.get("Content-Length", "0"))
@@ -894,12 +901,7 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
 
         def do_POST(self):
             if self.path == "/api/votes/macos":
-                public_url = config_value("RADAR_PUBLIC_URL")
-                expected = {public_url.rstrip("/")} if public_url else {
-                    f"http://127.0.0.1:{self.server.server_port}",
-                    f"http://localhost:{self.server.server_port}",
-                }
-                if self.headers.get("Origin") not in expected or self.headers.get("X-Requested-With") != "blackout-radar":
+                if not self._browser_post_allowed():
                     return self._error(403, "Requisição não autorizada")
                 try:
                     size = int(self.headers.get("Content-Length", "0"))

@@ -224,6 +224,17 @@ class WebPushTests(unittest.TestCase):
                 error.exception.close()
             with urlopen(Request(base + "/api/push/subscribe", data=data, headers=headers)) as response:
                 self.assertTrue(json.load(response)["subscribed"])
+            localhost = dict(headers, Origin=f"http://localhost:{server.server_port}")
+            with urlopen(Request(base + "/api/push/subscribe", data=data, headers=localhost)) as response:
+                self.assertTrue(json.load(response)["subscribed"])
+            with patch.object(radar, "config_value", return_value="https://radar.example"):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(Request(base + "/api/push/subscribe", data=data, headers=localhost))
+                self.assertEqual(error.exception.code, 403)
+                error.exception.close()
+                public = dict(headers, Origin="https://radar.example")
+                with urlopen(Request(base + "/api/push/subscribe", data=data, headers=public)) as response:
+                    self.assertTrue(json.load(response)["subscribed"])
         for path in ("/sw.js", "/web_push.js", "/manifest.webmanifest", "/icons/radar-192.png", "/icons/radar-512.png", "/api/push/status", "/api/notifications/feed"):
             with self.subTest(path=path), urlopen(base + path) as response:
                 self.assertEqual(response.status, 200)

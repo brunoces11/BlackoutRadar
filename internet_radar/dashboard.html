@@ -276,6 +276,10 @@
     .vote-form label { display: block; margin: 12px 0 5px; }
     .vote-form input { width: 100%; padding: 8px; background: #09111d; color: #e8eef6; border: 1px solid #486078; border-radius: 6px; }
     .vote-form .vote-actions { display: flex; gap: 8px; margin-top: 12px; }
+    .vote-form .vote-feedback { margin: 14px 0 0; }
+    .vote-form .vote-feedback[data-state="success"] { display: flex; align-items: flex-start; gap: 9px; padding: 12px; border: 1px solid #328459; border-radius: 8px; background: #102e22; color: #e8fff0; font-weight: 600; }
+    .vote-form .vote-feedback[data-state="error"] { color: #ff625d; }
+    .vote-success-icon { color: #55e698; font-size: 1.1rem; line-height: 1.2; }
     @media (max-width: 1000px) { .notification-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 0; } .notification-column:nth-child(odd) { border-left: 0; padding-left: 0; } }
     @media (max-width: 600px) { .notification-columns { grid-template-columns: 1fr; } .notification-column { border-left: 0; border-top: 1px solid #304658; padding: 12px 0 0; } .notification-column:first-child { border-top: 0; padding-top: 0; } }
   </style>
@@ -310,7 +314,7 @@
       <div class="notification-column"><h3><svg class="notification-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><path d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/></svg><span>Windows notification client</span></h3><p>Aplicativo local com sons de alerta e repetição.</p><a class="notification-download" href="/downloads/BlackoutRadar.exe" download>Baixar cliente Windows 10/11</a><a href="/downloads/BlackoutRadar.exe.sha256">Verificar SHA-256</a></div>
       <div class="notification-column"><h3><svg class="notification-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg><span>MacOS notification client</span></h3><p>Indisponível. Vote para demonstrar interesse nesta função.</p><button id="mac-vote-open" type="button">Carregando votos…</button></div>
     </div>
-    <dialog class="event-dialog" id="mac-vote-dialog" aria-labelledby="mac-vote-title"><div class="event-head"><h3 id="mac-vote-title">Vote no cliente macOS</h3><form method="dialog"><button aria-label="Fechar">Fechar</button></form></div><form id="mac-vote-form" class="vote-form"><label for="mac-vote-email">Deixe seu e-mail para registrar seu voto.</label><input id="mac-vote-email" name="email" type="email" maxlength="254" autocomplete="email" required><p>Seu e-mail será usado para registrar seu interesse no cliente macOS.</p><div class="vote-actions"><button type="submit">Confirmar voto</button></div><p id="mac-vote-feedback" role="status" aria-live="polite"></p></form></dialog>
+    <dialog class="event-dialog" id="mac-vote-dialog" aria-labelledby="mac-vote-title"><div class="event-head"><h3 id="mac-vote-title">Vote no cliente macOS</h3><form method="dialog"><button aria-label="Fechar">Fechar</button></form></div><form id="mac-vote-form" class="vote-form"><label for="mac-vote-email">Deixe seu e-mail para registrar seu voto.</label><input id="mac-vote-email" name="email" type="email" maxlength="254" autocomplete="email" required><p>Seu e-mail será usado para registrar seu interesse no cliente macOS.</p><div class="vote-actions"><button type="submit">Confirmar voto</button></div><p id="mac-vote-feedback" class="vote-feedback" role="status" aria-live="polite" hidden><span id="mac-vote-success-icon" class="vote-success-icon" aria-hidden="true" hidden>✓</span><span id="mac-vote-message"></span></p></form></dialog>
   </details>
 
   <div id="error"></div>
@@ -945,24 +949,32 @@
     const dialog = document.getElementById('mac-vote-dialog');
     const form = document.getElementById('mac-vote-form');
     const feedback = document.getElementById('mac-vote-feedback');
+    const feedbackMessage = document.getElementById('mac-vote-message');
+    const successIcon = document.getElementById('mac-vote-success-icon');
+    function setFeedback(message, state = '') {
+      feedback.hidden = !message;
+      feedback.dataset.state = state;
+      successIcon.hidden = state !== 'success';
+      feedbackMessage.textContent = message;
+    }
     const english = () => typeof RadarI18n !== 'undefined' && RadarI18n.english;
     const text = (pt, en) => english() ? en : pt;
     function showCount(count) {
       button.textContent = count ? `${count} ${count === 1 ? text('voto', 'vote') : text('votos', 'votes')} · ${text('Votar', 'Vote')}` : text('Seja o primeiro a votar', 'Be the first to vote');
     }
-    button.addEventListener('click', () => { feedback.textContent = ''; dialog.showModal(); });
+    button.addEventListener('click', () => { setFeedback(''); dialog.showModal(); });
     form.addEventListener('submit', async event => {
       event.preventDefault();
       const submit = form.querySelector('[type="submit"]');
-      submit.disabled = true; feedback.textContent = text('Registrando…', 'Registering…');
+      submit.disabled = true; setFeedback(text('Registrando…', 'Registering…'), 'pending');
       try {
         const response = await fetch('/api/votes/macos', {method:'POST', headers:{'Content-Type':'application/json','X-Requested-With':'blackout-radar'}, body:JSON.stringify({email:document.getElementById('mac-vote-email').value})});
         const data = await response.json();
         if (!response.ok) throw new Error(response.status === 404 ? 'unavailable' : 'vote');
         showCount(data.count);
-        feedback.textContent = data.created ? text('Voto registrado. Obrigado!', 'Vote recorded. Thank you!') : text('Este e-mail já votou.', 'This email has already voted.');
+        setFeedback(data.created ? text('Obrigado! Seu voto foi considerado.', 'Thank you! Your vote has been counted.') : text('Obrigado! Seu voto já foi considerado anteriormente.', 'Thank you! Your vote was already counted.'), 'success');
         if (data.created) form.reset();
-      } catch (error) { feedback.textContent = error.message === 'unavailable' ? text('Votação indisponível: atualize o servidor e tente novamente.', 'Voting unavailable: update the server and try again.') : text('Não foi possível registrar o voto. Confira o e-mail e tente novamente.', 'Could not register your vote. Check your email and try again.'); }
+      } catch (error) { setFeedback(error.message === 'unavailable' ? text('Votação indisponível: atualize o servidor e tente novamente.', 'Voting unavailable: update the server and try again.') : text('Não foi possível registrar o voto. Confira o e-mail e tente novamente.', 'Could not register your vote. Check your email and try again.'), 'error'); }
       finally { submit.disabled = false; }
     });
     fetch('/api/votes/macos', {cache:'no-store'}).then(r => { if (!r.ok) throw new Error('votes'); return r.json(); }).then(data => showCount(data.count)).catch(() => { button.textContent = text('Votar para macOS', 'Vote for macOS'); });
