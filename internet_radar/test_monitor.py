@@ -636,6 +636,14 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(details["items"][0]["pending"], 1)
             with urlopen(base+"/event_details.js") as response:
                 self.assertIn(b"showModal", response.read())
+            for asset, content_type in (("i18n.js", "text/javascript"),
+                                        ("i18n-init.js", "text/javascript"),
+                                        ("icons/flag-brazil.svg", "image/svg+xml"),
+                                        ("icons/flag-usa.svg", "image/svg+xml")):
+                with urlopen(base + "/" + asset) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.headers.get_content_type(), content_type)
+                    self.assertTrue(response.read())
             for query in ("kind=invalid", "kind=os&offset=-1", "kind=os&offset=text", "offset="+str(2**64)):
                 with self.assertRaises(HTTPError) as error:
                     urlopen(base+"/api/events?"+query)

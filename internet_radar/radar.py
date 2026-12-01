@@ -938,7 +938,11 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
         def do_GET(self):
             parsed = urllib.parse.urlsplit(self.path)
             try:
-                static = {"/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+                static = {"/i18n.js": ("i18n.js", "text/javascript; charset=utf-8"),
+                          "/i18n-init.js": ("i18n-init.js", "text/javascript; charset=utf-8"),
+                          "/icons/flag-brazil.svg": ("icons/flag-brazil.svg", "image/svg+xml"),
+                          "/icons/flag-usa.svg": ("icons/flag-usa.svg", "image/svg+xml"),
+                          "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
                           "/web_push.js": ("web_push.js", "text/javascript; charset=utf-8"),
                           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
                           "/icons/radar-192.png": ("icons/radar-192.png", "image/png"),

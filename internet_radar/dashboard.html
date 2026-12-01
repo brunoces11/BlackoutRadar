@@ -18,6 +18,10 @@
     .shell { max-width: 1120px; margin: auto; padding: 28px 24px 56px; }
     header, .section-head, .legend, .meta { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
     header { margin-bottom: 28px; }
+    .header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-left: auto; }
+    .language-option { padding: 4px; display: inline-flex; align-items: center; background: transparent; border-color: transparent; }
+    .language-option[aria-current="true"] { border-color: #41d8cc; }
+    .language-option img { width: 24px; height: 24px; display: block; }
     .header-brand { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; min-width: 0; }
     .header-updated { color: #a2acb8; font-size: .75rem; font-weight: 400; line-height: 1.4; font-variant-numeric: tabular-nums; }
     @media (max-width: 740px) { header { flex-wrap: wrap; gap: 8px 12px; } }
@@ -251,10 +255,11 @@
     .notification-actions a { color: #41d8cc; }
   </style>
   <link rel="stylesheet" href="/target-mode/target-mode.css">
+  <script src="/i18n.js"></script>
 </head>
 <body>
 <div class="shell">
-  <header><div class="header-brand"><div class="brand"><svg class="brand-mark" viewBox="0 0 32 32" role="img" aria-labelledby="brand-service-status" data-service-state="checking" focusable="false" xmlns="http://www.w3.org/2000/svg"><title id="brand-service-status">Verificando serviço…</title><path class="brand-orbit" d="M25.9 6.1C23.45 3.25 19.7 1.37 15.74 1.21C11.78 1.05 7.68 2.64 4.82 5.58C1.97 8.51 0.44 12.72 0.74 16.8C1.04 20.88 3.16 24.74 6.29 27.16C9.43 29.59 13.51 30.55 17.22 29.95C13.46 29.99 9.85 28.46 7.34 25.97C4.82 23.48 3.39 20.07 3.3 16.67C3.21 13.26 4.44 9.88 6.7 7.33C8.96 4.78 12.24 3.09 15.77 2.8C19.3 2.51 23.05 3.65 25.9 6.1Z" fill="#41d8cc"/><path d="M18.5 2.5 8.8 16.8H15L12.8 29.5 24.5 13.8H17.4Z" fill="#ffdb45"/></svg><div>Blackout <span>Radar</span></div></div><time class="header-updated" id="header-updated" title="Data e hora do último ciclo de coleta registrado no sistema">Última atualização: aguardando coleta</time></div><span class="badge" id="health">Carregando…</span></header>
+  <header><div class="header-brand"><div class="brand"><svg class="brand-mark" viewBox="0 0 32 32" role="img" aria-labelledby="brand-service-status" data-service-state="checking" focusable="false" xmlns="http://www.w3.org/2000/svg"><title id="brand-service-status">Verificando serviço…</title><path class="brand-orbit" d="M25.9 6.1C23.45 3.25 19.7 1.37 15.74 1.21C11.78 1.05 7.68 2.64 4.82 5.58C1.97 8.51 0.44 12.72 0.74 16.8C1.04 20.88 3.16 24.74 6.29 27.16C9.43 29.59 13.51 30.55 17.22 29.95C13.46 29.99 9.85 28.46 7.34 25.97C4.82 23.48 3.39 20.07 3.3 16.67C3.21 13.26 4.44 9.88 6.7 7.33C8.96 4.78 12.24 3.09 15.77 2.8C19.3 2.51 23.05 3.65 25.9 6.1Z" fill="#41d8cc"/><path d="M18.5 2.5 8.8 16.8H15L12.8 29.5 24.5 13.8H17.4Z" fill="#ffdb45"/></svg><div>Blackout <span>Radar</span></div></div><time class="header-updated" id="header-updated" title="Data e hora do último ciclo de coleta registrado no sistema">Última atualização: aguardando coleta</time></div><div class="header-actions"><button type="button" class="language-option" id="lang-pt" aria-label="Português" title="Português"><img src="/icons/flag-brazil.svg" alt="" aria-hidden="true"></button><button type="button" class="language-option" id="lang-en" aria-label="English" title="English"><img src="/icons/flag-usa.svg" alt="" aria-hidden="true"></button><span class="badge" id="health">Carregando…</span></div></header>
   <details class="panel notification-settings" id="notification-settings">
     <summary>Notificações no celular e no Windows</summary>
     <p>Receba novos alertas neste dispositivo. O som do Web Push depende das configurações do aparelho. Para os três sons com repetição a cada minuto, use o cliente Windows.</p>
@@ -380,6 +385,7 @@
   </section>
   <div class="meta"><span>Cloudflare Radar · Tráfego observado na rede Cloudflare; não representa toda a internet.</span><span id="updated">—</span></div>
 </div>
+<script src="/i18n-init.js"></script>
 <script src="/continental_charts.js"></script>
 <script src="/country_traffic.js"></script>
 <script src="/event_details.js"></script>
@@ -389,7 +395,7 @@
   if (countrySection) {
     const heading = document.createElement('h1');
     heading.className = 'activity-heading';
-    heading.textContent = 'Atividade por país';
+    heading.textContent = typeof RadarI18n === 'undefined' ? 'Atividade por país' : RadarI18n.t('Atividade por país');
     countrySection.before(heading);
   }
   const NS = 'http://www.w3.org/2000/svg';
@@ -866,7 +872,7 @@
     function openHelp(button, pin = false) {
       if (active && active !== button) closeHelp();
       active = button; pinned = pin;
-      const [title, text] = help[button.dataset.cardHelp];
+      const [title, text] = RadarI18n.help(button.dataset.cardHelp, help[button.dataset.cardHelp]);
       popup.querySelector('strong').textContent = title;
       popup.querySelector('p').textContent = text;
       popup.dataset.pinned = String(pinned); popup.hidden = false;

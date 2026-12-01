@@ -13,7 +13,8 @@
     if (className) item.className = className;
     return item;
   };
-  const field = (list, label, value) => list.append(node('dt', label), node('dd', value ?? 'Não informado'));
+  const t = text => globalThis.RadarI18n?.t(text) ?? text;
+  const field = (list, label, value) => list.append(node('dt', t(label)), node('dd', value ?? 'Não informado'));
   function safeLink(value) {
     try {
       const url = new URL(value);
@@ -21,9 +22,9 @@
     } catch (_) { return null; }
   }
   function rawDetails(parent, raw) {
-    if (!raw) { parent.append(node('p', 'Dados completos da fonte não foram armazenados para este registro.')); return; }
+    if (!raw) { parent.append(node('p', t('Dados completos da fonte não foram armazenados para este registro.'))); return; }
     const details = node('details');
-    details.append(node('summary', 'Todos os dados registrados'), node('pre', JSON.stringify(raw, null, 2), 'event-raw'));
+    details.append(node('summary', t('Todos os dados registrados')), node('pre', JSON.stringify(raw, null, 2), 'event-raw'));
     parent.append(details);
   }
   function location(item) {
@@ -56,7 +57,7 @@
     entry.append(fields);
     const href = safeLink(raw.linkedUrl);
     if (href) {
-      const link = node('a', 'Abrir referência fornecida pela fonte');
+      const link = node('a', t('Abrir referência fornecida pela fonte'));
       link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer'; entry.append(link);
     }
     rawDetails(entry, item.raw);
