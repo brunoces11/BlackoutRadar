@@ -96,7 +96,7 @@
     'Legenda da variação e do status': 'Variation and status legend', 'Relevante': 'Relevant', 'Crítico': 'Critical', 'Sem dados': 'No data',
     'Histórico das verificações': 'Collection history', 'Ajuda sobre histórico das verificações': 'Help with collection history',
     'Últimos 20 ciclos gravados no SQLite': 'Last 20 cycles stored in SQLite', 'Coleta': 'Collection', 'Estado': 'State', 'Consultas API': 'API requests', 'Regiões': 'Regions', 'Erros': 'Errors',
-    'Cloudflare Radar · Tráfego observado na rede Cloudflare; não representa toda a internet.': 'Cloudflare Radar · Traffic observed on Cloudflare’s network; it does not represent the entire internet.',
+    'Cloudflare Radar · estimativas de cobertura: Cloudflare está em 46,6% dos 1.000 sites mais acessados (W3Techs, set/2026); sua rede transporta cerca de 20% do tráfego HTTP/HTTPS global. Este painel não mede toda a internet.': 'Cloudflare Radar · coverage estimates: Cloudflare is used by 46.6% of the top 1,000 sites (W3Techs, Sep 2026); its network carries about 20% of global HTTP/HTTPS web traffic. This dashboard does not measure the entire internet.',
     'Data e hora do último ciclo de coleta registrado no sistema': 'Date and time of the last recorded collection cycle',
     'ID': 'ID', 'Início': 'Start', 'Encerramento na fonte': 'End reported by source', 'Estado na fonte': 'Source status',
     'Descrição': 'Description', 'Causa / tipo': 'Cause / type', 'Redes (ASN)': 'Networks (ASN)',
