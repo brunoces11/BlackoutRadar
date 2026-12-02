@@ -53,7 +53,7 @@
     'Web Push indisponível neste navegador. No Windows, você também pode usar o cliente portátil.': 'Web Push is unavailable in this browser. On Windows, you can also use the portable client.',
     'Web Push temporariamente indisponível no servidor.': 'Web Push is temporarily unavailable on the server.',
     'Não foi possível verificar as notificações. Recarregue a página para tentar novamente.': 'Could not check notifications. Reload the page to try again.',
-    'Baixar cliente Windows 10/11': 'Download Windows 10/11 client', 'Verificar SHA-256': 'Verify SHA-256',
+    'Baixar cliente Windows 10/11': 'Download Windows 10/11 client', 'Arquivo de verificação do binário | SHA-256': 'Safe binary verification file | SHA-256',
     'Monitoramento por sistema operacional': 'Monitoring by operating system',
     'Requisições Globais por Sistema Operacional: HTTP/HTTPS': 'Global HTTP/HTTPS requests by operating system',
     'Ajuda sobre requisições por sistema operacional': 'Help with requests by operating system',
