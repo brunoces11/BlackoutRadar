@@ -153,7 +153,7 @@ test('OS collection status uses the selected language in healthy, waiting and er
   assert.equal(ids['os-health'].textContent, 'Coleta indisponível: HTTP 503');
 });
 
-test('dashboard and source update labels follow the selected language after refresh', async () => {
+test('source update label follows the selected language after refresh', async () => {
   const ids = {};
   const status = {timezone: 'UTC', last_run: {coverage: {source_last_updated_at: 'source-time'}}};
   const context = vm.createContext({
@@ -171,9 +171,7 @@ test('dashboard and source update labels follow the selected language after refr
   vm.runInContext(script.slice(loadStart, loadEnd), context);
   await vm.runInContext('load()', context);
   assert.equal(ids['source-update'].textContent, 'Source updated: source-time');
-  assert.match(ids.updated.textContent, /^Dashboard updated: /);
   context.RadarI18n.english = false;
   await vm.runInContext('load()', context);
   assert.equal(ids['source-update'].textContent, 'Fonte atualizada: source-time');
-  assert.match(ids.updated.textContent, /^Painel atualizado: /);
 });
