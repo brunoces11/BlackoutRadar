@@ -262,6 +262,7 @@ namespace BlackoutRadar
         readonly Button openButton = new Button { AutoSize = true };
         readonly Button cloudflareButton = new Button { AutoSize = true };
         public const string CloudflareUrl = "https://radar.cloudflare.com/";
+        readonly LinkLabel footer = new LinkLabel { Dock = DockStyle.Bottom, Height = 25, TextAlign = ContentAlignment.MiddleCenter };
         readonly ToolTip languageTips = new ToolTip();
         string statusKey = "connecting";
         DateTime lastConnected;
@@ -298,6 +299,8 @@ namespace BlackoutRadar
             menu.Items[1].Text = allButton.Text;
             menu.Items[2].Text = enabled.Text; menu.Items[3].Text = startup.Text; menu.Items[4].Text = minimized.Text;
             menu.Items[6].Text = T("Sair", "Exit");
+            footer.Text = T("Idealizado e desenvolvido por Bruno Cesar @CriativaAI.site", "Designed and developed by Bruno Cesar @CriativaAI.site");
+            footer.LinkArea = new LinkArea(footer.Text.IndexOf("CriativaAI.site", StringComparison.Ordinal), "CriativaAI.site".Length);
             UpdateStatus(); RefreshRows();
         }
         static Image Flag(string name)
@@ -321,7 +324,7 @@ namespace BlackoutRadar
             using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("radar.ico"))
             using (Icon source = new Icon(stream)) Icon = (Icon)source.Clone();
             Panel header = new Panel { Dock = DockStyle.Top, Height = 116 };
-            FlowLayoutPanel flags = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 95, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(2) };
+            FlowLayoutPanel flags = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 102, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(2) };
             Button pt = new Button { Image = Flag("flag-brazil.png"), Size = new Size(40, 30), AccessibleName = "Português" };
             Button en = new Button { Image = Flag("flag-usa.png"), Size = new Size(40, 30), AccessibleName = "English" };
             languageTips.SetToolTip(pt, "Português"); languageTips.SetToolTip(en, "English");
@@ -340,7 +343,8 @@ namespace BlackoutRadar
             top.Controls.Add(readButton); top.Controls.Add(allButton); top.Controls.Add(openButton); top.Controls.Add(cloudflareButton);
             list.Columns.Add("ID", 65); list.Columns.Add("Recebida / emitida", 145); list.Columns.Add("Alerta", 420); list.Columns.Add("Leitura", 85);
             list.SelectedIndexChanged += delegate { ShowDetails(); };
-            header.Controls.Add(top); header.Controls.Add(flags); Controls.Add(list); Controls.Add(details); Controls.Add(header);
+            footer.LinkClicked += delegate { Process.Start(new ProcessStartInfo("https://criativai.site") { UseShellExecute = true }); };
+            header.Controls.Add(top); header.Controls.Add(flags); Controls.Add(list); Controls.Add(details); Controls.Add(footer); Controls.Add(header);
             enabled.CheckedChanged += delegate { lock (gate) { model.State.Enabled = enabled.Checked; Save(); } if (!enabled.Checked) StopSound(); RefreshRows(); };
             minimized.CheckedChanged += delegate { lock (gate) { model.State.StartMinimized = minimized.Checked; Save(); } };
             startup.CheckedChanged += delegate { ChangeStartup(); };
