@@ -21,13 +21,18 @@
     return `${value > 0 ? '+' : '−'}${format(Math.abs(value))}%`;
   }
 
-  function sampleText(metric) {
+  function sampleText(metric, source) {
     if (!metric?.fresh || !Number.isFinite(metric.score)) return '—';
+    if (source === 'bgp') {
+      const locale = globalThis.RadarI18n?.english === true ? 'en-US' : 'pt-BR';
+      const prefixes = new Intl.NumberFormat(locale, {maximumFractionDigits: 0}).format(metric.value);
+      return `${prefixes} · ${change(metric.delta_pct)}`;
+    }
     return `${index(metric.score)} · ${change(metric.delta_pct)}`;
   }
 
   function locationState(location) {
-    const metrics = [location.http, location.netflows].filter(metric => metric?.fresh);
+    const metrics = [location.http, location.netflows, location.bgp].filter(metric => metric?.fresh);
     if (!metrics.length) return 'unknown';
     if (metrics.some(metric => metric.status === 'critical')) return 'critical';
     if (metrics.some(metric => metric.persistent)) return 'relevant';
@@ -65,7 +70,7 @@
     function renderMetric(row, metric, source) {
       const td = cell(row, '', 'regional-value');
       const main = document.createElement('span');
-      main.textContent = sampleText(metric);
+      main.textContent = sampleText(metric, source);
       const note = document.createElement('small');
       note.textContent = !metric?.fresh ? label('unknown') :
         `${label(metric.status)} · ${english() ? 'drop limit' : 'limite de queda'} ${pct(metric.relevant_drop)}`;
@@ -82,6 +87,7 @@
         cell(row, location.name || location.code);
         renderMetric(row, location.http, 'http');
         renderMetric(row, location.netflows, 'netflows');
+        renderMetric(row, location.bgp, 'bgp');
         const state = locationState(location);
         const signal = cell(row, label(state), 'regional-status');
         signal.dataset.state = state;
@@ -89,8 +95,8 @@
       }
       if (!locations.length) {
         const row = document.createElement('tr'), td = cell(row,
-          english() ? 'Waiting for Cloudflare Radar data.' : 'Aguardando dados da Cloudflare Radar.', 'muted');
-        td.colSpan = 4; body.append(row);
+          english() ? 'Waiting for regional source data.' : 'Aguardando dados das fontes regionais.', 'muted');
+        td.colSpan = 5; body.append(row);
       }
       const episode = data?.episode;
       if (episode) {
@@ -109,10 +115,13 @@
           : (english() ? 'No persistent regional alert.' : 'Sem alerta regional persistente.');
       }
       const parts = [
-        `${english() ? 'Coverage' : 'Cobertura'}: ${data?.ready || 0}/${data?.targets || 11} ${english() ? 'locations with both feeds' : 'localidades com as duas fontes'}`,
+        `${english() ? 'Coverage' : 'Cobertura'}: ${data?.ready || 0}/${data?.targets || 11} ${english() ? `locations with all ${data?.feeds || 2} feeds` : `localidades com todas as ${data?.feeds || 2} fontes`}`,
         `${english() ? 'Reference' : 'Referência'}: ${dateText(data?.reference_at, data?.timezone)}`,
         `${english() ? 'Source update' : 'Atualização da fonte'}: ${dateText(data?.last_updated_at, data?.timezone)}`,
       ];
+      if (Number.isFinite(data?.source_age_minutes)) {
+        parts.push(`${english() ? 'Oldest source age' : 'Atraso da fonte mais antiga'}: ${data.source_age_minutes} min`);
+      }
       const errors = Object.keys(data?.errors || {}).length;
       if (errors) parts.push(`${english() ? 'Partial data' : 'Dados parciais'}: ${errors}`);
       health.textContent = parts.join(' · ');

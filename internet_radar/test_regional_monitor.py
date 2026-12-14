@@ -38,6 +38,24 @@ def history_fixture(end, codes, *, grouped=True, source="http"):
     return {"meta": meta, "serie_0": {"timestamps": [stamp(t) for t in times], "values": raw}}
 
 
+def ripe_fixture(start, end, *, missing_bucket=None):
+    last = end - rm.RIPE_INTERVAL
+    intervals = []
+    if missing_bucket is None:
+        intervals.append({"starttime": stamp(start), "endtime": stamp(last)})
+    else:
+        intervals.extend((
+            {"starttime": stamp(start), "endtime": stamp(missing_bucket - rm.RIPE_INTERVAL)},
+            {"starttime": stamp(missing_bucket + rm.RIPE_INTERVAL), "endtime": stamp(last)},
+        ))
+    return {"status": "ok", "status_code": 200, "data": {
+        "resolution": "5m", "query_starttime": stamp(start),
+        "query_endtime": stamp(end - timedelta(seconds=1)),
+        "stats": [{"timeline": intervals, "v4_prefixes_ris": 100,
+                   "v6_prefixes_ris": 20, "asns_ris": 7}],
+    }}
+
+
 class FixtureClient:
     def __init__(self, conn, end, *, budget=48, used=0):
         self.conn, self.end = conn, end
@@ -100,6 +118,40 @@ class RegionalMonitorTests(unittest.TestCase):
         gap[-1]["bucket_at"] = stamp(NOW + timedelta(minutes=15))
         self.assertFalse(rm.is_persistent(gap))
 
+    def test_ripe_parser_expands_compressed_utc_ranges_and_combines_prefix_families(self):
+        end = NOW.replace(minute=0)
+        start = end - timedelta(days=30)
+        series, updated = rm.parse_ripe(ripe_fixture(start, end), start)
+        self.assertEqual(updated, end)
+        self.assertEqual(len(series), 30 * 24 * 4)
+        self.assertTrue(all(value == 120 for value in series.values()))
+        self.assertEqual(series[end - rm.UTC_INTERVAL], 120)
+
+    def test_ripe_parser_keeps_missing_five_minute_slots_as_gaps(self):
+        end = NOW.replace(minute=0)
+        start = end - timedelta(days=30)
+        gap = start + rm.UTC_INTERVAL
+        series, _ = rm.parse_ripe(ripe_fixture(start, end, missing_bucket=gap), start)
+        self.assertIn(start, series)
+        self.assertNotIn(gap, series)
+        self.assertIn(gap + rm.UTC_INTERVAL, series)
+
+    def test_ripe_collection_uses_all_targets_and_throttles_to_thirty_minutes(self):
+        start = NOW - timedelta(days=30)
+        calls = []
+
+        def fetch(code, requested_start):
+            calls.append((code, requested_start))
+            return ripe_fixture(requested_start, NOW)
+
+        metrics, requests = rm._collect_bgp(self.conn, NOW, fetch)
+        self.assertEqual(requests, len(rm.TARGETS))
+        self.assertEqual(len(calls), len(rm.TARGETS))
+        self.assertEqual(set(code for source, code in metrics if source == "bgp"), set(rm.TARGET_CODES))
+        self.assertEqual(rm.status(self.conn, NOW)["feeds"], 3)
+        self.assertEqual(rm._collect_bgp(self.conn, NOW + timedelta(minutes=15), fetch)[1], 0)
+        self.assertEqual(len(calls), len(rm.TARGETS))
+
     def test_collection_uses_two_group_calls_and_four_direct_fallbacks(self):
         end = NOW.replace(minute=0) - timedelta(hours=1)
         client = FixtureClient(self.conn, end)
@@ -113,6 +165,24 @@ class RegionalMonitorTests(unittest.TestCase):
         self.assertEqual(status["episode"]["level"], 2)
         self.assertEqual(rm.collect(FixtureClient(self.conn, end), NOW, radar.RadarError), [])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alert_notifications").fetchone()[0], 1)
+
+    def test_collection_aligns_ripe_bgp_with_cloudflare_and_reports_three_feeds(self):
+        client = FixtureClient(self.conn, NOW)
+        calls = []
+
+        def fetch(code, requested_start):
+            calls.append(code)
+            return ripe_fixture(requested_start, NOW)
+
+        notices = rm.collect(client, NOW, radar.RadarError, bgp_fetcher=fetch)
+        self.assertEqual(len(calls), len(rm.TARGETS))
+        self.assertEqual(client.external_used, len(rm.TARGETS))
+        self.assertEqual(len(notices), 1)
+        status = rm.status(self.conn, NOW)
+        self.assertEqual((status["ready"], status["targets"], status["feeds"]), (11, 11, 3))
+        episode = status["episode"]
+        self.assertIn("http", episode["sources"])
+        self.assertIn("netflows", episode["sources"])
 
     def test_episode_closes_after_three_new_clear_windows_and_escalates_once(self):
         bucket = NOW

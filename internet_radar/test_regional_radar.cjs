@@ -4,8 +4,10 @@ const path = require('node:path');
 const {init, sampleText, locationState} = require('./regional_radar.js');
 
 assert.equal(sampleText({fresh: true, score: 50, delta_pct: 0}), '50,0 · 0,0%');
+assert.equal(sampleText({fresh: true, score: 50, value: 1234, delta_pct: -5}, 'bgp'), '1.234 · −5,0%');
 assert.equal(sampleText({fresh: false, score: 50, delta_pct: 0}), '—');
 assert.equal(locationState({http: {fresh: true, status: 'critical'}, netflows: {fresh: true, status: 'normal'}}), 'critical');
+assert.equal(locationState({bgp: {fresh: true, status: 'critical'}}), 'critical');
 assert.equal(locationState({http: {fresh: true, status: 'normal', persistent: true}, netflows: {fresh: true, status: 'normal'}}), 'relevant');
 assert.equal(locationState({http: {fresh: false}, netflows: {fresh: false}}), 'unknown');
 
@@ -29,12 +31,14 @@ async function testRenderAndAcknowledgement() {
   global.document = {getElementById: id => elements[id], createElement: () => new Element()};
   const targets = [
     {code: 'JP', name: 'Japão', http: {fresh: true, score: 42, delta_pct: -20, status: 'critical', persistent: true, relevant_drop: 5},
-      netflows: {fresh: true, score: 50, delta_pct: 0, status: 'normal', persistent: false, relevant_drop: 5}},
+      netflows: {fresh: true, score: 50, delta_pct: 0, status: 'normal', persistent: false, relevant_drop: 5},
+      bgp: {fresh: true, score: 40, value: 1200, delta_pct: -20, status: 'critical', persistent: true, relevant_drop: 5}},
     {code: 'CN', name: 'China', http: {fresh: false}, netflows: {fresh: false}}
   ];
   let acked = false;
   global.fetch = async url => url === '/api/regional'
-    ? {ok: true, json: async () => ({locations: targets, targets: 11, ready: 1, timezone: 'UTC',
+    ? {ok: true, json: async () => ({locations: targets, targets: 11, feeds: 3, ready: 1,
+        source_age_minutes: 60, timezone: 'UTC',
         reference_at: '2026-12-10T10:45:00Z', last_updated_at: '2026-12-10T11:00:00Z',
         episode: {level: 2, targets: ['JP', 'CN']}, alerts: {pending: 1}})}
     : (acked = true, {ok: true});
@@ -44,7 +48,9 @@ async function testRenderAndAcknowledgement() {
     init();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(body.children.length, 2);
-    assert.equal(body.children[0].children[3].dataset.state, 'critical');
+    assert.equal(body.children[0].children[4].dataset.state, 'critical');
+    assert.match(body.children[0].children[3].children[0].textContent, /1\.200/);
+    assert.match(health.textContent, /Atraso da fonte mais antiga: 60 min/);
     assert.match(alert.textContent, /JP, CN/);
     assert.equal(acknowledge.disabled, false);
     await acknowledge.listeners.click();

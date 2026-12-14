@@ -200,12 +200,19 @@ class ContinentalTests(unittest.TestCase):
         def events(client, source, start, end):
             if source == "outages": raise radar.RadarError("HTTP 503")
             return []
+        def regional_collect(client, *args, **kwargs):
+            client.external_used = len(radar.regional_monitor.TARGETS)
+            return []
         with patch.object(radar, "utc_now", return_value=NOW), patch.object(radar, "RadarClient", return_value=client), \
                 patch.object(radar, "event_pages", side_effect=events), \
-                patch.object(radar.os_monitor, "collect", return_value=[]), redirect_stdout(io.StringIO()):
+                patch.object(radar.os_monitor, "collect", return_value=[]), \
+                patch.object(radar.regional_monitor, "collect", side_effect=regional_collect), \
+                redirect_stdout(io.StringIO()):
             self.assertTrue(radar.run_cycle(self.conn, "not-a-real-token", args))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM continental_series").fetchone()[0], 12)
         row = self.conn.execute("SELECT * FROM index_runs").fetchone()
+        self.assertEqual(json.loads(row["coverage_json"])["regional_external_requests"],
+                         len(radar.regional_monitor.TARGETS))
         self.assertIsNone(row["score"])
         self.assertEqual(row["state"], "PARCIAL")
         self.assertFalse(hasattr(radar, "calculate"))

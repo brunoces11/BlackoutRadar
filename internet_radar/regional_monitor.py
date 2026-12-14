@@ -1,9 +1,11 @@
-"""Focused Asia-Pacific traffic monitoring from Cloudflare Radar."""
+"""Focused Asia-Pacific monitoring from Cloudflare Radar and RIPEstat BGP data."""
 
 import json
 import math
 import statistics
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 from continental_monitor import date, stamp
 
@@ -14,11 +16,16 @@ HISTORY_DAYS = 30
 MIN_CALIBRATION = 200
 PERSISTENCE_SAMPLES = 3
 PERSISTENCE_REQUIRED = 2
+RIPE_INTERVAL = timedelta(minutes=5)
+RIPE_POLL_INTERVAL = timedelta(minutes=30)
+RIPE_REQUEST_TIMEOUT = 10
+RIPE_API_URL = "https://stat.ripe.net/data/country-resource-stats/data.json"
 GROUP_ENDPOINTS = {
     "http": "/radar/http/timeseries_groups/LOCATION",
     "netflows": "/radar/netflows/timeseries_groups/LOCATION",
 }
 SOURCES = {"http": "requests", "netflows": "bytes"}
+REGIONAL_SOURCES = (*SOURCES, "bgp")
 TARGETS = (
     {"code": "CN", "name": "China", "kind": "country"},
     {"code": "IN", "name": "Índia", "kind": "country"},
@@ -160,6 +167,99 @@ def parse_direct(result, source, code):
     return _series_points(series, start, end), updated, (start, end)
 
 
+def _ripe_date(value):
+    if not isinstance(value, str):
+        raise ValueError("RIPEstat: horário ausente")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("RIPEstat: horário inválido") from None
+    # RIPEstat returns API timestamps without an offset; its time series are UTC.
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def parse_ripe(result, requested_start):
+    """Expand RIPEstat's compressed validity ranges into 15-minute BGP samples."""
+    if (not isinstance(result, dict) or result.get("status") != "ok"
+            or result.get("status_code") != 200):
+        raise ValueError("RIPEstat: resposta indisponível")
+    data = result.get("data")
+    if not isinstance(data, dict) or data.get("resolution") != "5m":
+        raise ValueError("RIPEstat: resolução de 5 minutos ausente")
+    query_start = _ripe_date(data.get("query_starttime"))
+    updated = _ripe_date(data.get("query_endtime") or data.get("latest_time"))
+    if updated.second == 59 and updated.microsecond == 0:
+        updated += timedelta(seconds=1)
+    if (query_start > requested_start + RIPE_INTERVAL
+            or updated - query_start < timedelta(days=29)):
+        raise ValueError("RIPEstat: histórico menor que 29 dias")
+    stats = data.get("stats")
+    if not isinstance(stats, list):
+        raise ValueError("RIPEstat: série de prefixos ausente")
+
+    five_minute = {}
+    for item in stats:
+        if not isinstance(item, dict):
+            raise ValueError("RIPEstat: amostra inválida")
+        try:
+            ipv4, ipv6 = float(item["v4_prefixes_ris"]), float(item["v6_prefixes_ris"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise ValueError("RIPEstat: contagem de prefixos inválida") from None
+        if not math.isfinite(ipv4) or not math.isfinite(ipv6) or ipv4 < 0 or ipv6 < 0:
+            continue
+        value = ipv4 + ipv6
+        intervals = item.get("timeline")
+        if not isinstance(intervals, list):
+            raise ValueError("RIPEstat: intervalo de validade ausente")
+        for interval in intervals:
+            if not isinstance(interval, dict):
+                raise ValueError("RIPEstat: intervalo de validade inválido")
+            start, end = _ripe_date(interval.get("starttime")), _ripe_date(interval.get("endtime"))
+            if (end < start or start.minute % 5 or start.second or start.microsecond
+                    or end.minute % 5 or end.second or end.microsecond
+                    or (end - start) % RIPE_INTERVAL):
+                raise ValueError("RIPEstat: intervalo de 5 minutos inválido")
+            current = start
+            while current <= end and current + RIPE_INTERVAL <= updated:
+                if current >= requested_start:
+                    previous = five_minute.get(current)
+                    if previous is not None and previous != value:
+                        raise ValueError("RIPEstat: intervalos de prefixos conflitantes")
+                    five_minute[current] = value
+                current += RIPE_INTERVAL
+
+    if not five_minute:
+        raise ValueError("RIPEstat: sem amostras de roteamento")
+    first = min(five_minute)
+    bucket = first.replace(minute=first.minute - first.minute % 15, second=0, microsecond=0)
+    series = {}
+    while bucket + UTC_INTERVAL <= updated:
+        slots = [five_minute.get(bucket + RIPE_INTERVAL * offset) for offset in range(3)]
+        if all(value is not None for value in slots):
+            series[bucket] = slots[-1]
+        bucket += UTC_INTERVAL
+    if not series:
+        raise ValueError("RIPEstat: nenhuma janela completa de 15 minutos")
+    return series, updated
+
+
+def fetch_ripe_country(code, start, timeout=RIPE_REQUEST_TIMEOUT):
+    params = urlencode({"resource": code.lower(), "starttime": stamp(start), "resolution": "5m"})
+    request = Request(f"{RIPE_API_URL}?{params}", headers={"Accept": "application/json"})
+    with urlopen(request, timeout=timeout) as response:
+        if response.status != 200:
+            raise ValueError(f"RIPEstat: HTTP {response.status}")
+        body = response.read(8 * 1024 * 1024 + 1)
+    if len(body) > 8 * 1024 * 1024:
+        raise ValueError("RIPEstat: resposta excede 8 MiB")
+    try:
+        return json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise ValueError("RIPEstat: JSON inválido") from None
+
+
 def _baseline(series, bucket):
     controls = [series.get(bucket - week * WEEK) for week in range(1, 5)]
     controls = [value for value in controls if value is not None]
@@ -248,6 +348,63 @@ def _save_samples(conn, source, code, analysis):
           row["status"], row["source_updated_at"]) for row in analysis["samples"]])
 
 
+def _stored_bgp_metrics(conn, now):
+    collection = conn.execute("SELECT * FROM regional_collection WHERE source='bgp'").fetchone()
+    if (not collection or collection["error"] or not collection["source_updated_at"]
+            or now - date(collection["source_updated_at"]) > MAX_AGE):
+        return {}
+    metrics = {}
+    for target in TARGETS:
+        rows = conn.execute("""SELECT bucket_at,status,value,baseline,score,delta_pct,drop_pct,
+            relevant_drop,critical_drop,source_updated_at FROM regional_samples
+            WHERE source='bgp' AND location=? ORDER BY bucket_at DESC LIMIT ?""",
+            (target["code"], PERSISTENCE_SAMPLES)).fetchall()
+        samples = [dict(row) for row in reversed(rows)]
+        if samples:
+            metrics[("bgp", target["code"])] = {
+                "latest": date(samples[-1]["bucket_at"]), "samples": samples,
+            }
+    return metrics
+
+
+def _collect_bgp(conn, now, fetcher):
+    collection = conn.execute("SELECT attempted_at FROM regional_collection WHERE source='bgp'").fetchone()
+    if collection and now - date(collection["attempted_at"]) < RIPE_POLL_INTERVAL:
+        return _stored_bgp_metrics(conn, now), 0
+
+    requested_start = now - timedelta(days=HISTORY_DAYS)
+    analyses, updated_times, latest_times, errors = {}, [], [], []
+    for target in TARGETS:
+        code = target["code"]
+        try:
+            result = fetcher(code, requested_start)
+            series, updated = parse_ripe(result, requested_start)
+            analysis = analyze(series, updated, now)
+            analyses[code] = analysis
+            updated_times.append(updated)
+            if analysis.get("latest"):
+                latest_times.append(analysis["latest"])
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            errors.append(f"{code}: {exc}")
+
+    params = json.dumps({"resolution": "5m", "history_days": HISTORY_DAYS,
+                         "locations": list(TARGET_CODES), "requests": len(TARGETS)})
+    error = "; ".join(errors) or None
+    with conn:
+        for code, analysis in analyses.items():
+            _save_samples(conn, "bgp", code, analysis)
+        conn.execute("""INSERT INTO regional_collection
+            (source,attempted_at,retrieved_at,source_updated_at,last_bucket,params_json,error)
+            VALUES ('bgp',?,?,?,?,?,?) ON CONFLICT(source) DO UPDATE SET
+            attempted_at=excluded.attempted_at,retrieved_at=excluded.retrieved_at,
+            source_updated_at=excluded.source_updated_at,last_bucket=excluded.last_bucket,
+            params_json=excluded.params_json,error=excluded.error""",
+            (stamp(now), stamp(now) if updated_times else None,
+             stamp(min(updated_times)) if updated_times else None,
+             stamp(min(latest_times)) if latest_times else None, params, error))
+    return ({} if error else _stored_bgp_metrics(conn, now)), len(TARGETS)
+
+
 def _evaluate_alert(conn, bucket, metrics):
     state = conn.execute("SELECT * FROM regional_alert_state WHERE id=1").fetchone()
     bucket_text = stamp(bucket)
@@ -257,7 +414,7 @@ def _evaluate_alert(conn, bucket, metrics):
     for code in TARGET_CODES:
         active_sources = []
         current = {}
-        for source in SOURCES:
+        for source in REGIONAL_SOURCES:
             analysis = metrics.get((source, code), {})
             samples = analysis.get("samples", [])
             aligned = analysis.get("latest") is not None and stamp(analysis["latest"]) == bucket_text
@@ -269,12 +426,14 @@ def _evaluate_alert(conn, bucket, metrics):
         if active_sources:
             targets.add(code)
             sources.update(active_sources)
-        http, flows = current.get("http"), current.get("netflows")
-        if (http and flows and http["status"] == flows["status"] == "critical"
-                and http["bucket_at"] == flows["bucket_at"]):
+        critical_sources = {source for source, sample in current.items()
+                            if sample and sample["status"] == "critical"}
+        paired = ({"http", "netflows"} <= critical_sources
+                  or ("bgp" in critical_sources and bool(critical_sources & {"http", "netflows"})))
+        if paired:
             dual_critical = True
             targets.add(code)
-            sources.update(("http", "netflows"))
+            sources.update(critical_sources)
     triggered = len(targets) >= 2 or dual_critical
     level = 2 if dual_critical else 1
     created = []
@@ -326,8 +485,8 @@ def _evaluate_alert(conn, bucket, metrics):
     return created
 
 
-def collect(client, now, request_error=RuntimeError):
-    """Fetch two grouped feeds and only use direct calls for omitted island proxies."""
+def collect(client, now, request_error=RuntimeError, bgp_fetcher=None):
+    """Fetch two Cloudflare feeds and the throttled RIPEstat route-count feed."""
     conn = client.conn
     budget, used = getattr(client, "budget", None), getattr(client, "used", None)
     if type(budget) is not int or type(used) is not int:
@@ -336,6 +495,9 @@ def collect(client, now, request_error=RuntimeError):
         message = "Orçamento insuficiente para as seis consultas regionais"
         for source in SOURCES:
             record_error(conn, source, now, message)
+        if bgp_fetcher is not None:
+            _, external_requests = _collect_bgp(conn, now, bgp_fetcher)
+            client.external_used = getattr(client, "external_used", 0) + external_requests
         return []
     collected, errors = {}, {}
     for source, endpoint in GROUP_ENDPOINTS.items():
@@ -412,6 +574,34 @@ def collect(client, now, request_error=RuntimeError):
                  json.dumps(params), "; ".join(detail) or None))
         conn.execute("DELETE FROM regional_samples WHERE bucket_at < ?",
                      (stamp(now - timedelta(days=HISTORY_DAYS + 2)),))
+    if bgp_fetcher is not None:
+        bgp_metrics, external_requests = _collect_bgp(conn, now, bgp_fetcher)
+        client.external_used = getattr(client, "external_used", 0) + external_requests
+        latest = [analysis["latest"] for analysis in bgp_metrics.values() if analysis.get("latest")]
+        if len(bgp_metrics) == len(TARGETS) and latest:
+            shared_bgp = min(latest)
+            shared_latest = min(shared_latest, shared_bgp) if shared_latest else shared_bgp
+            metrics.update(bgp_metrics)
+            bucket_text = stamp(shared_latest)
+            for source, item in collected.items():
+                if item["updated"] is None:
+                    continue
+                for target in TARGETS:
+                    code = target["code"]
+                    series = item["series"].get(code, {})
+                    clipped = {t: value for t, value in series.items() if t <= shared_latest}
+                    if not clipped:
+                        metrics[(source, code)] = {}
+                        continue
+                    analysis = analyze(clipped, min(item["updated"], shared_latest + UTC_INTERVAL), now)
+                    metrics[(source, code)] = analysis
+                    _save_samples(conn, source, code, analysis)
+            for code in TARGET_CODES:
+                analysis = metrics.get(("bgp", code), {})
+                aligned = [row for row in analysis.get("samples", [])
+                           if row["bucket_at"] <= bucket_text]
+                metrics[("bgp", code)] = ({"latest": date(aligned[-1]["bucket_at"]),
+                                           "samples": aligned} if aligned else {})
     if shared_latest is None or now - (shared_latest + UTC_INTERVAL) > MAX_AGE:
         return []
     return _evaluate_alert(conn, shared_latest, metrics)
@@ -427,6 +617,7 @@ def record_error(conn, source, now, error):
 
 def status(conn, now):
     collections = {row["source"]: row for row in conn.execute("SELECT * FROM regional_collection")}
+    required_sources = tuple(SOURCES) + (("bgp",) if "bgp" in collections else ())
     rows = {(row["source"], row["location"]): row for row in conn.execute("""
         SELECT s.* FROM regional_samples s JOIN (
             SELECT source,location,MAX(bucket_at) AS bucket_at FROM regional_samples
@@ -436,7 +627,7 @@ def status(conn, now):
     for target in TARGETS:
         entry = dict(target)
         ready_sources = 0
-        for source in SOURCES:
+        for source in required_sources:
             sample = rows.get((source, target["code"]))
             collection = collections.get(source)
             recent = conn.execute("""SELECT bucket_at,status FROM regional_samples
@@ -445,11 +636,13 @@ def status(conn, now):
             persistent = is_persistent(recent)
             fresh = bool(sample and sample["status"] != "unknown"
                          and now - (date(sample["bucket_at"]) + UTC_INTERVAL) <= MAX_AGE
-                         and collection and collection["source_updated_at"])
+                         and collection and collection["source_updated_at"]
+                         and (source != "bgp" or not collection["error"]))
             if fresh:
                 ready_sources += 1
                 latest_times.append(date(sample["bucket_at"]) + UTC_INTERVAL)
-            entry[source] = ({"bucket_at": sample["bucket_at"], "score": sample["score"],
+            entry[source] = ({"bucket_at": sample["bucket_at"], "value": sample["value"],
+                              "score": sample["score"],
                               "delta_pct": sample["delta_pct"], "drop_pct": sample["drop_pct"],
                               "relevant_drop": sample["relevant_drop"],
                               "critical_drop": sample["critical_drop"], "status": sample["status"],
@@ -461,7 +654,7 @@ def status(conn, now):
                                              "persistent": False,
                                              "error": collection["error"] if collection else "Aguardando coleta"})
         entry["ready_sources"] = ready_sources
-        if ready_sources == len(SOURCES):
+        if ready_sources == len(required_sources):
             fresh_count += 1
         locations.append(entry)
     state = conn.execute("SELECT active_episode_id FROM regional_alert_state WHERE id=1").fetchone()
@@ -469,10 +662,15 @@ def status(conn, now):
     counts = conn.execute("""SELECT COUNT(*) AS total,
         COUNT(CASE WHEN n.acknowledged_at IS NULL THEN 1 END) AS pending
         FROM alert_notifications n WHERE n.source='region'""").fetchone()
-    return {"locations": locations, "targets": len(TARGETS), "ready": fresh_count,
+    source_updates = [date(row["source_updated_at"]) for row in collections.values()
+                      if row["source_updated_at"]]
+    last_updated = min(source_updates) if source_updates else None
+    source_age = max(0, round((now - last_updated).total_seconds() / 60)) if last_updated else None
+    return {"locations": locations, "targets": len(TARGETS), "feeds": len(required_sources),
+            "ready": fresh_count,
             "reference_at": stamp(min(latest_times)) if latest_times else None,
-            "last_updated_at": min((row["source_updated_at"] for row in collections.values()
-                                     if row["source_updated_at"]), default=None),
+            "last_updated_at": stamp(last_updated) if last_updated else None,
+            "source_age_minutes": source_age,
             "errors": {source: row["error"] for source, row in collections.items() if row["error"]},
             "episode": ({"id": active["episode_id"], "started_at": active["started_at"],
                          "last_seen_at": active["last_seen_at"], "level": active["level"],

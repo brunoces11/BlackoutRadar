@@ -222,6 +222,7 @@ class RadarClient:
         self.timeout = timeout
         self.budget = budget
         self.used = 0
+        self.external_used = 0
 
     def get(self, endpoint: str, params: list[tuple[str, str]]) -> dict:
         last_error = ""
@@ -737,11 +738,12 @@ def run_cycle(conn: sqlite3.Connection, token: str, args, sound: AlertSound | No
     coverage = continental_monitor.summary(conn, utc_now(), args.interval)
     reference = parse_date(coverage.pop("reference_at"))
     try:
-        region_ids = regional_monitor.collect(client, started, RadarError)
+        region_ids = regional_monitor.collect(
+            client, started, RadarError, bgp_fetcher=regional_monitor.fetch_ripe_country)
         if region_ids and sound:
             sound.notify(region_ids)
     except (RadarError, ValueError, sqlite3.Error) as exc:
-        for source in regional_monitor.SOURCES:
+        for source in regional_monitor.REGIONAL_SOURCES:
             regional_monitor.record_error(conn, source, started, exc)
         logging.warning("Radar regional indisponível: %s", exc)
     try:
@@ -749,6 +751,7 @@ def run_cycle(conn: sqlite3.Connection, token: str, args, sound: AlertSound | No
     except sqlite3.Error as exc:
         logging.warning("Status do radar regional indisponível: %s", exc)
         regional = {"ready": 0, "targets": len(regional_monitor.TARGETS),
+                    "feeds": len(regional_monitor.REGIONAL_SOURCES),
                     "alerts": {"pending": 0}}
     # The country panel has its own coverage and must not invalidate existing monitors.
     try:
@@ -756,6 +759,9 @@ def run_cycle(conn: sqlite3.Connection, token: str, args, sound: AlertSound | No
     except (RadarError, ValueError, sqlite3.Error) as exc:
         country_monitor.record_error(conn, started, exc)
         logging.warning("Países indisponíveis: %s", exc)
+    external_requests = getattr(client, "external_used", 0)
+    if not isinstance(external_requests, int):
+        external_requests = 0
     complete = len(coverage["regions_complete"]) == len(continental_monitor.CONTINENTS)
     state = "OK" if complete and not errors else "PARCIAL" if any(
         source["ready"] for source in coverage["sources"].values()) else "INDISPONIVEL"
@@ -766,6 +772,7 @@ def run_cycle(conn: sqlite3.Connection, token: str, args, sound: AlertSound | No
                      "regional_ready": regional["ready"], "regional_targets": regional["targets"],
                      "regional_alerts_pending": regional["alerts"]["pending"],
                      "requests_used": client.used,
+                     "regional_external_requests": external_requests,
                      "cycle_duration_seconds": round((utc_now() - started).total_seconds(), 1)})
     events = event_metrics(anomalies or [], outages, reference or started, active_at=started)
     if anomalies is None:
@@ -860,7 +867,8 @@ def dashboard_runs(conn: sqlite3.Connection) -> list[dict]:
         coverage = json.loads(row["coverage_json"])
         result.append({"calculated_at": row["calculated_at"],
                        "reference_at": row["reference_at"], "state": row["state"],
-                       "requests": coverage.get("requests_used"),
+                       "requests": (coverage.get("requests_used") or 0)
+                                   + (coverage.get("regional_external_requests") or 0),
                        "errors": coverage.get("errors", []),
                        "regions": coverage.get("regions_complete", [])})
     return result
