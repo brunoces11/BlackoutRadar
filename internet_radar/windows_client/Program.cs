@@ -252,6 +252,8 @@ namespace BlackoutRadar
         readonly Button readButton = new Button { AutoSize = true };
         readonly Button allButton = new Button { AutoSize = true };
         readonly Button openButton = new Button { AutoSize = true };
+        readonly Button cloudflareButton = new Button { AutoSize = true };
+        public const string CloudflareUrl = "https://radar.cloudflare.com/";
         readonly ToolTip languageTips = new ToolTip();
         string statusKey = "connecting";
         DateTime lastConnected;
@@ -280,6 +282,7 @@ namespace BlackoutRadar
             readButton.Text = T("Marcar selecionadas como lidas", "Mark selected as read");
             allButton.Text = T("Marcar todas como lidas", "Mark all as read");
             openButton.Text = T("Abrir painel", "Open dashboard");
+            cloudflareButton.Text = T("Abrir Cloudflare", "Open Cloudflare");
             list.Columns[1].Text = T("Recebida / emitida", "Received / issued");
             list.Columns[2].Text = T("Alerta", "Alert");
             list.Columns[3].Text = T("Leitura", "Status");
@@ -325,7 +328,8 @@ namespace BlackoutRadar
             top.Controls.Add(enabled); top.Controls.Add(startup); top.Controls.Add(minimized); top.SetFlowBreak(minimized, true);
             readButton.Click += delegate { MarkRead(false); }; allButton.Click += delegate { MarkRead(true); };
             openButton.Click += delegate { Process.Start(new ProcessStartInfo(Transport.Site) { UseShellExecute = true }); };
-            top.Controls.Add(readButton); top.Controls.Add(allButton); top.Controls.Add(openButton);
+            cloudflareButton.Click += delegate { Process.Start(new ProcessStartInfo(CloudflareUrl) { UseShellExecute = true }); };
+            top.Controls.Add(readButton); top.Controls.Add(allButton); top.Controls.Add(openButton); top.Controls.Add(cloudflareButton);
             list.Columns.Add("ID", 65); list.Columns.Add("Recebida / emitida", 145); list.Columns.Add("Alerta", 420); list.Columns.Add("Leitura", 85);
             list.SelectedIndexChanged += delegate { ShowDetails(); };
             header.Controls.Add(top); header.Controls.Add(flags); Controls.Add(list); Controls.Add(details); Controls.Add(header);

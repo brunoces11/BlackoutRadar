@@ -46,6 +46,11 @@ namespace BlackoutRadar
                 signalPage.bootstrap = true; newSources.Apply(signalPage);
                 Check(newSources.State.Notices.Count == 3 && newSources.Due(0).Count == 0,
                     "Country, continent and traffic anomaly sources are accepted without replaying history");
+                newSources.Apply(Page(6, 6, Item(4, "country", 1), Item(5, "continent", 2), Item(6, "anomaly", 1)));
+                Check(newSources.Due(0).Select(ClientModel.Sound).SequenceEqual(new string[] {
+                    "apito_03_grave.wav", "apito_09_harmonico.wav", "apito_03_grave.wav" }),
+                    "Country, continent and traffic anomaly alerts use severity-based sounds");
+                Check(RadarForm.CloudflareUrl == "https://radar.cloudflare.com/", "Cloudflare button target");
                 long oldCursor = model.State.Cursor; int oldCount = model.State.Notices.Count;
                 bool rejected = false;
                 try { model.Apply(Page(6, 6, Item(5, "outage", 1), Item(6, "invalid", 1))); }
