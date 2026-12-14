@@ -32,6 +32,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import os_monitor
 import continental_monitor
 import country_monitor
+import regional_monitor
 import event_details
 from push_notifications import PushNotifications, PushSettings
 from notification_feed import notification_page
@@ -44,7 +45,7 @@ DAY = timedelta(days=1)
 ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT.parent
 BASE_URL = "https://api.cloudflare.com/client/v4"
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 METHOD_VERSION = "RADAR_CONTINENTS_V1"
 INCIDENCE_HISTORY_DAYS = 365
 STOP = False
@@ -140,11 +141,12 @@ def connect(path: Path) -> sqlite3.Connection:
         );
     """)
     versions = [row[0] for row in conn.execute("SELECT version FROM schema_meta")]
-    if versions and versions not in ([1], [2], [3], [4], [SCHEMA_VERSION]):
+    if versions and versions not in ([1], [2], [3], [4], [5], [SCHEMA_VERSION]):
         raise RuntimeError("Versao de schema desconhecida; banco preservado sem migracao")
     os_monitor.initialize(conn)
     continental_monitor.initialize(conn)
     country_monitor.initialize(conn)
+    regional_monitor.initialize(conn)
     with conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS feature_votes (
             feature TEXT NOT NULL, email TEXT NOT NULL COLLATE NOCASE,
@@ -162,11 +164,28 @@ def connect(path: Path) -> sqlite3.Connection:
         )""")
         conn.execute("""CREATE TABLE IF NOT EXISTS alert_notifications (
             notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            source TEXT NOT NULL CHECK(source IN ('outage','os')),
+            source TEXT NOT NULL CHECK(source IN ('outage','os','region')),
             event_key TEXT NOT NULL, level INTEGER NOT NULL,
             created_at TEXT NOT NULL, acknowledged_at TEXT,
             UNIQUE(source,event_key,level)
         )""")
+        notification_schema = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='alert_notifications'"
+        ).fetchone()[0]
+        if "'region'" not in notification_schema:
+            conn.execute("ALTER TABLE alert_notifications RENAME TO alert_notifications_legacy")
+            conn.execute("""CREATE TABLE alert_notifications (
+                notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source TEXT NOT NULL CHECK(source IN ('outage','os','region')),
+                event_key TEXT NOT NULL, level INTEGER NOT NULL,
+                created_at TEXT NOT NULL, acknowledged_at TEXT,
+                UNIQUE(source,event_key,level)
+            )""")
+            conn.execute("""INSERT INTO alert_notifications
+                (notification_id,source,event_key,level,created_at,acknowledged_at)
+                SELECT notification_id,source,event_key,level,created_at,acknowledged_at
+                FROM alert_notifications_legacy""")
+            conn.execute("DROP TABLE alert_notifications_legacy")
         conn.execute("""INSERT OR IGNORE INTO alert_notifications
             (source,event_key,level,created_at,acknowledged_at)
             SELECT 'outage',outage_id,1,alerted_at,acknowledged_at FROM outage_alerts
@@ -448,7 +467,7 @@ def pending_notifications(conn: sqlite3.Connection) -> list[dict]:
 
 def acknowledge_alerts(conn: sqlite3.Connection, source: str = "outage",
                        through_id: int | None = None) -> int:
-    if source not in ("outage", "os"):
+    if source not in ("outage", "os", "region"):
         raise ValueError("Fonte de alerta invalida")
     with conn:
         observed = stamp(utc_now())
@@ -717,6 +736,20 @@ def run_cycle(conn: sqlite3.Connection, token: str, args, sound: AlertSound | No
                 logging.warning("Continentes %s %s: %s", source, code, exc)
     coverage = continental_monitor.summary(conn, utc_now(), args.interval)
     reference = parse_date(coverage.pop("reference_at"))
+    try:
+        region_ids = regional_monitor.collect(client, started, RadarError)
+        if region_ids and sound:
+            sound.notify(region_ids)
+    except (RadarError, ValueError, sqlite3.Error) as exc:
+        for source in regional_monitor.SOURCES:
+            regional_monitor.record_error(conn, source, started, exc)
+        logging.warning("Radar regional indisponível: %s", exc)
+    try:
+        regional = regional_monitor.status(conn, utc_now())
+    except sqlite3.Error as exc:
+        logging.warning("Status do radar regional indisponível: %s", exc)
+        regional = {"ready": 0, "targets": len(regional_monitor.TARGETS),
+                    "alerts": {"pending": 0}}
     # The country panel has its own coverage and must not invalidate existing monitors.
     try:
         country_monitor.collect(client, started, reference, RadarError)
@@ -730,6 +763,8 @@ def run_cycle(conn: sqlite3.Connection, token: str, args, sound: AlertSound | No
                      "anomalies_collected": len(anomalies) if anomalies is not None else None,
                      "outages_collected": len(outages) if annotations is not None else None,
                      "observation_age_minutes": round((started - reference).total_seconds() / 60, 1) if reference else None,
+                     "regional_ready": regional["ready"], "regional_targets": regional["targets"],
+                     "regional_alerts_pending": regional["alerts"]["pending"],
                      "requests_used": client.used,
                      "cycle_duration_seconds": round((utc_now() - started).total_seconds(), 1)})
     events = event_metrics(anomalies or [], outages, reference or started, active_at=started)
@@ -931,7 +966,8 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                 return self._push_post()
             if self.path in ("/api/adm/notifications", "/api/adm/notifications/test"):
                 return self._admin_post()
-            if self.path not in ("/api/alerts/acknowledge", "/api/alerts/os/acknowledge", "/api/alerts/simulate"):
+            if self.path not in ("/api/alerts/acknowledge", "/api/alerts/os/acknowledge",
+                                 "/api/alerts/region/acknowledge", "/api/alerts/simulate"):
                 return self._error(404, "Nao encontrado")
             if self.headers.get("X-Requested-With") != "internet-radar":
                 return self._error(403, "Requisicao nao autorizada")
@@ -951,7 +987,8 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                         new_ids = record_outage_alerts(conn, [item], simulation=True)
                         payload = {"id": item["id"], "alerts": alert_counts(conn)}
                     else:
-                        source = "os" if self.path == "/api/alerts/os/acknowledge" else "outage"
+                        source = ("os" if self.path == "/api/alerts/os/acknowledge" else
+                                  "region" if self.path == "/api/alerts/region/acknowledge" else "outage")
                         through = self.headers.get("X-Alert-Through")
                         acknowledged = acknowledge_alerts(conn, source,
                             int(through) if through is not None else None)
@@ -1047,6 +1084,9 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                 elif parsed.path == "/country_traffic.js":
                     body = (ROOT / "country_traffic.js").read_bytes()
                     content_type = "text/javascript; charset=utf-8"
+                elif parsed.path == "/regional_radar.js":
+                    body = (ROOT / "regional_radar.js").read_bytes()
+                    content_type = "text/javascript; charset=utf-8"
                 elif parsed.path == "/event_details.js":
                     body = (ROOT / "event_details.js").read_bytes()
                     content_type = "text/javascript; charset=utf-8"
@@ -1056,7 +1096,8 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                 elif parsed.path == "/target-mode/target-mode.css":
                     body = (ROOT / "target-mode" / "target-mode.css").read_bytes()
                     content_type = "text/css; charset=utf-8"
-                elif parsed.path in ("/api/status", "/api/timeline", "/api/runs", "/api/continents", "/api/events", "/api/countries"):
+                elif parsed.path in ("/api/status", "/api/timeline", "/api/runs", "/api/continents",
+                                     "/api/events", "/api/countries", "/api/regional"):
                     with closing(sqlite3.connect(db_path, timeout=5)) as conn:
                         conn.row_factory = sqlite3.Row
                         conn.execute("PRAGMA query_only=ON")
@@ -1067,6 +1108,9 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                             payload = dashboard_runs(conn)
                         elif parsed.path == "/api/countries":
                             payload = country_monitor.status(conn, utc_now())
+                            payload["timezone"] = tz_name
+                        elif parsed.path == "/api/regional":
+                            payload = regional_monitor.status(conn, utc_now())
                             payload["timezone"] = tz_name
                         elif parsed.path == "/api/events":
                             query = urllib.parse.parse_qs(parsed.query)

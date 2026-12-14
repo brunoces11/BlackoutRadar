@@ -141,10 +141,15 @@ class PushNotifications:
             title = "TESTE - Outage" if row["is_simulation"] else "Novo outage"
             message = "Outage de rede: " + (row["location"] or "local nao informado")
             priority = "4"
-        else:
+        elif row["source"] == "os":
             title = "Anomalia de trafego"
             level = "altissimo" if row["level"] == 2 else "intermediario"
             message = "Anomalia em " + (row["os"] or "sistema desconhecido") + ": nivel " + level
+            priority = "5" if row["level"] == 2 else "3"
+        else:
+            targets = json.loads(row["region_targets"] or "[]")
+            title = "Alerta regional critico" if row["level"] == 2 else "Alerta regional persistente"
+            message = "Sinal em " + (", ".join(targets) or "localidades nao informadas")
             priority = "5" if row["level"] == 2 else "3"
         self.settings.send(provider, credentials, title, message, priority)
 
@@ -161,9 +166,11 @@ class PushNotifications:
                 with closing(sqlite3.connect(self.db_path, timeout=10)) as conn:
                     conn.row_factory = sqlite3.Row
                     row = conn.execute("""SELECT n.notification_id,n.source,n.level,
-                        o.location,o.is_simulation,e.os FROM alert_notifications n
+                        o.location,o.is_simulation,e.os,r.targets_json AS region_targets,
+                        r.sources_json AS region_sources FROM alert_notifications n
                         LEFT JOIN outage_alerts o ON n.source='outage' AND o.outage_id=n.event_key
                         LEFT JOIN os_episodes e ON n.source='os' AND CAST(n.event_key AS INTEGER)=e.episode_id
+                        LEFT JOIN regional_episodes r ON n.source='region' AND CAST(n.event_key AS INTEGER)=r.episode_id
                         WHERE n.notification_id > (SELECT last_id FROM push_cursor WHERE id=1)
                         ORDER BY n.notification_id LIMIT 1""").fetchone()
                     if row is None:
