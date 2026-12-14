@@ -13,7 +13,8 @@ def notification_page(conn, after=None, limit=100):
     bootstrap = after is None or reset
     rows = conn.execute("""SELECT n.notification_id,n.source,n.level,n.created_at,
         o.location,o.is_simulation,e.os,r.targets_json AS region_targets,
-        r.sources_json AS region_sources,c.country AS country_code,c.variation AS country_variation,
+        r.sources_json AS region_sources,r.alert_type AS region_alert_type,
+        c.country AS country_code,c.variation AS country_variation,
         t.continent AS continent_code,t.source AS continent_source,t.delta_pct AS continent_delta,
         a.status AS anomaly_status,a.country_codes AS anomaly_countries
         FROM alert_notifications n
@@ -41,8 +42,16 @@ def notification_page(conn, after=None, limit=100):
         elif item["source"] == "region":
             targets = json.loads(item["region_targets"] or "[]")
             sources = json.loads(item["region_sources"] or "[]")
-            title = "Alerta regional crítico" if item["level"] == 2 else "Alerta regional persistente"
-            body = "Localidades: " + (", ".join(targets) or "não informado")
+            alert_type = item.get("region_alert_type") or "regional"
+            if alert_type == "location":
+                title = "Interrupção regional crítica" if item["level"] == 2 else "Interrupção regional identificada"
+                body = "Localidade: " + (", ".join(targets) or "não informado")
+            elif alert_type == "threshold":
+                title = "Alerta regional: múltiplas localidades em 30 minutos"
+                body = "Localidades: " + (", ".join(targets) or "não informado")
+            else:
+                title = "Alerta regional crítico" if item["level"] == 2 else "Alerta regional persistente"
+                body = "Localidades: " + (", ".join(targets) or "não informado")
             if sources:
                 body += " · Indicadores: " + "/".join(sources).upper()
         elif item["source"] == "country":

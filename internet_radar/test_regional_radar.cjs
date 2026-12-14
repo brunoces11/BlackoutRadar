@@ -33,7 +33,11 @@ async function testRenderAndAcknowledgement() {
     {code: 'JP', name: 'Japão', http: {fresh: true, score: 42, delta_pct: -20, status: 'critical', persistent: true, relevant_drop: 5},
       netflows: {fresh: true, score: 50, delta_pct: 0, status: 'normal', persistent: false, relevant_drop: 5},
       bgp: {fresh: true, score: 40, value: 1200, delta_pct: -20, status: 'critical', persistent: true, relevant_drop: 5}},
-    {code: 'CN', name: 'China', http: {fresh: false}, netflows: {fresh: false}}
+    {code: 'CN', name: 'China', http: {fresh: false}, netflows: {fresh: false}},
+    {code: 'AU', name: 'Austrália', http: {fresh: true, status: 'relevant'},
+      netflows: {fresh: true, status: 'normal'}},
+    {code: 'NZ', name: 'Nova Zelândia', http: {fresh: true, status: 'normal'},
+      netflows: {fresh: true, status: 'normal'}}
   ];
   let acked = false;
   global.fetch = async url => url === '/api/regional'
@@ -47,8 +51,15 @@ async function testRenderAndAcknowledgement() {
   try {
     init();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(body.children.length, 2);
+    assert.equal(body.children.length, 4);
     assert.equal(body.children[0].children[4].dataset.state, 'critical');
+    assert.equal(body.children[0].children[4].children[0].children[0].className, 'country-dot critical');
+    assert.equal(body.children[0].children[4].children[0].children[1].textContent, 'Crítico');
+    assert.equal(body.children[1].children[4].children[0].children[0].className, 'country-dot unknown');
+    assert.equal(body.children[2].children[4].dataset.state, 'relevant');
+    assert.equal(body.children[2].children[4].children[0].children[0].className, 'country-dot relevant');
+    assert.equal(body.children[3].children[4].dataset.state, 'normal');
+    assert.equal(body.children[3].children[4].children[0].children[0].className, 'country-dot normal');
     assert.match(body.children[0].children[3].children[0].textContent, /1\.200/);
     assert.match(health.textContent, /Atraso da fonte mais antiga: 60 min/);
     assert.match(alert.textContent, /JP, CN/);

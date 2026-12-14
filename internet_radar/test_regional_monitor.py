@@ -94,6 +94,26 @@ class RegionalMonitorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rm.direct_parameters("http", "CN")
 
+    def test_existing_regional_database_migrates_alert_type_without_losing_episodes(self):
+        path = Path(self.temp.name) / "legacy-regional.sqlite3"
+        with closing(sqlite3.connect(path)) as legacy, legacy:
+            legacy.execute("""CREATE TABLE regional_episodes (
+                episode_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                started_at TEXT NOT NULL,last_seen_at TEXT NOT NULL,ended_at TEXT,
+                level INTEGER NOT NULL,targets_json TEXT NOT NULL,sources_json TEXT NOT NULL)""")
+            legacy.execute("""INSERT INTO regional_episodes
+                (started_at,last_seen_at,level,targets_json,sources_json)
+                VALUES (?,?,?,?,?)""", (stamp(NOW), stamp(NOW), 1, '["JP"]', '["http"]'))
+        migrated = radar.connect(path)
+        try:
+            episode = migrated.execute("SELECT * FROM regional_episodes").fetchone()
+            self.assertEqual(episode["targets_json"], '["JP"]')
+            self.assertEqual(episode["alert_type"], "regional")
+            self.assertIsNotNone(migrated.execute("""SELECT 1 FROM sqlite_master
+                WHERE type='table' AND name='regional_location_alert_state'""").fetchone())
+        finally:
+            migrated.close()
+
     def test_group_and_direct_response_parsers_validate_real_shapes(self):
         end = NOW.replace(minute=0)
         codes = [code for code in rm.TARGET_CODES if code not in rm.FALLBACK_CODES]
@@ -157,14 +177,15 @@ class RegionalMonitorTests(unittest.TestCase):
         client = FixtureClient(self.conn, end)
         notices = rm.collect(client, NOW, radar.RadarError)
         self.assertEqual(client.used, 6)
-        self.assertEqual(len(notices), 1)
+        self.assertEqual(len(notices), len(rm.TARGETS) + 1)
         self.assertEqual(self.conn.execute("SELECT source FROM alert_notifications").fetchone()[0], "region")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM regional_samples").fetchone()[0], 66)
         status = rm.status(self.conn, NOW)
         self.assertEqual((status["ready"], status["targets"]), (11, 11))
         self.assertEqual(status["episode"]["level"], 2)
+        self.assertEqual(status["episode"]["type"], "threshold")
         self.assertEqual(rm.collect(FixtureClient(self.conn, end), NOW, radar.RadarError), [])
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alert_notifications").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alert_notifications").fetchone()[0], len(rm.TARGETS) + 1)
 
     def test_collection_aligns_ripe_bgp_with_cloudflare_and_reports_three_feeds(self):
         client = FixtureClient(self.conn, NOW)
@@ -177,35 +198,86 @@ class RegionalMonitorTests(unittest.TestCase):
         notices = rm.collect(client, NOW, radar.RadarError, bgp_fetcher=fetch)
         self.assertEqual(len(calls), len(rm.TARGETS))
         self.assertEqual(client.external_used, len(rm.TARGETS))
-        self.assertEqual(len(notices), 1)
+        self.assertEqual(len(notices), len(rm.TARGETS) + 1)
         status = rm.status(self.conn, NOW)
         self.assertEqual((status["ready"], status["targets"], status["feeds"]), (11, 11, 3))
         episode = status["episode"]
         self.assertIn("http", episode["sources"])
         self.assertIn("netflows", episode["sources"])
 
-    def test_episode_closes_after_three_new_clear_windows_and_escalates_once(self):
+    def test_single_location_alerts_immediately_and_two_within_thirty_minutes_add_threshold_alert(self):
+        def metrics(at, **states):
+            output = {}
+            for key, current in states.items():
+                source, code = key.split("_")
+                samples = [{"bucket_at": stamp(at - (2 - index) * rm.UTC_INTERVAL),
+                            "status": "normal" if index < 2 else current}
+                           for index in range(3)]
+                output[(source, code)] = {"latest": at, "samples": samples}
+            return output
+
         bucket = NOW
+        self.assertEqual(len(rm._evaluate_alert(self.conn, bucket,
+                                                metrics(bucket, http_CN="relevant"))), 1)
+        first = self.conn.execute("""SELECT e.alert_type,e.targets_json FROM alert_notifications n
+            JOIN regional_episodes e ON CAST(n.event_key AS INTEGER)=e.episode_id
+            WHERE n.source='region'""").fetchone()
+        self.assertEqual((first["alert_type"], json.loads(first["targets_json"])), ("location", ["CN"]))
+        self.assertIsNone(rm.status(self.conn, bucket)["episode"])
 
-        def analysis(target, states, at):
-            samples = [{"bucket_at": stamp(at - (2 - index) * rm.UTC_INTERVAL), "status": state}
-                       for index, state in enumerate(states)]
-            samples[-1]["bucket_at"] = stamp(at)
-            return {"latest": at, "samples": samples}
+        next_bucket = bucket + rm.REGIONAL_ALERT_WINDOW
+        second = rm._evaluate_alert(self.conn, next_bucket,
+                                    metrics(next_bucket, http_CN="relevant", http_IN="relevant"))
+        self.assertEqual(len(second), 2)  # second locality, then cumulative threshold
+        self.assertEqual(rm._evaluate_alert(self.conn, next_bucket,
+                                            metrics(next_bucket, http_CN="relevant", http_IN="relevant")), [])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alert_notifications WHERE source='region'").fetchone()[0], 3)
+        notifications = notification_feed.notification_page(self.conn)["items"]
+        self.assertEqual([(item["region_alert_type"], item["level"]) for item in notifications],
+                         [("location", 1), ("location", 1), ("threshold", 2)])
+        episode = rm.status(self.conn, next_bucket)["episode"]
+        self.assertEqual(episode["type"], "threshold")
+        self.assertEqual(set(episode["targets"]), {"CN", "IN"})
 
-        metrics = {("http", "CN"): analysis("CN", ["normal", "relevant", "critical"], bucket),
-                   ("http", "IN"): analysis("IN", ["relevant", "normal", "relevant"], bucket)}
-        self.assertEqual(len(rm._evaluate_alert(self.conn, bucket, metrics)), 1)
-        self.assertEqual(len(rm._evaluate_alert(self.conn, bucket, metrics)), 0)
-        critical = {("http", "JP"): analysis("JP", ["relevant", "critical", "critical"], bucket + rm.UTC_INTERVAL),
-                    ("netflows", "JP"): analysis("JP", ["normal", "critical", "critical"], bucket + rm.UTC_INTERVAL)}
-        self.assertEqual(len(rm._evaluate_alert(self.conn, bucket + rm.UTC_INTERVAL, critical)), 1)
-        for offset in (2, 3, 4):
+    def test_location_alert_rearms_after_three_normal_windows_and_threshold_closes_after_window(self):
+        def metrics(at, status):
+            return {("http", "CN"): {"latest": at, "samples": [
+                {"bucket_at": stamp(at - (2 - index) * rm.UTC_INTERVAL), "status": status}
+                for index in range(3)]},
+                ("http", "IN"): {"latest": at, "samples": [
+                {"bucket_at": stamp(at - (2 - index) * rm.UTC_INTERVAL), "status": status}
+                for index in range(3)]}}
+
+        bucket = NOW
+        rm._evaluate_alert(self.conn, bucket, metrics(bucket, "relevant"))
+        for offset in (1, 2):
             at = bucket + offset * rm.UTC_INTERVAL
-            self.assertEqual(rm._evaluate_alert(self.conn, at, {}), [])
-        self.assertIsNone(self.conn.execute("SELECT active_episode_id FROM regional_alert_state").fetchone()[0])
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM regional_episodes WHERE ended_at IS NOT NULL").fetchone()[0], 1)
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alert_notifications WHERE source='region'").fetchone()[0], 2)
+            self.assertEqual(len(rm._evaluate_alert(self.conn, at, metrics(at, "normal"))), 0)
+        at = bucket + 3 * rm.UTC_INTERVAL
+        self.assertEqual(len(rm._evaluate_alert(self.conn, at, metrics(at, "normal"))), 0)
+        self.assertIsNone(rm.status(self.conn, at)["episode"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM regional_episodes WHERE alert_type='location' AND ended_at IS NOT NULL").fetchone()[0], 2)
+        at = bucket + 4 * rm.UTC_INTERVAL
+        sample = {"latest": at, "samples": [
+            {"bucket_at": stamp(at - (2 - index) * rm.UTC_INTERVAL), "status": "relevant"}
+            for index in range(3)]}
+        self.assertEqual(len(rm._evaluate_alert(self.conn, at, {("http", "CN"): sample})), 1)
+
+    def test_location_alert_escalates_once_when_status_becomes_critical(self):
+        def metrics(at, status):
+            samples = [{"bucket_at": stamp(at - (2 - index) * rm.UTC_INTERVAL), "status": status}
+                       for index in range(3)]
+            return {("http", "JP"): {"latest": at, "samples": samples}}
+
+        bucket = NOW
+        self.assertEqual(len(rm._evaluate_alert(self.conn, bucket, metrics(bucket, "relevant"))), 1)
+        critical_bucket = bucket + rm.UTC_INTERVAL
+        self.assertEqual(len(rm._evaluate_alert(self.conn, critical_bucket,
+                                                metrics(critical_bucket, "critical"))), 1)
+        self.assertEqual([row[0] for row in self.conn.execute("""SELECT level FROM alert_notifications
+            WHERE source='region' ORDER BY notification_id""")], [1, 2])
+        self.assertEqual(rm._evaluate_alert(self.conn, critical_bucket,
+                                            metrics(critical_bucket, "critical")), [])
 
     def test_alert_queue_migration_preserves_ids_acknowledgements_and_push_cursor(self):
         path = Path(self.temp.name) / "legacy.sqlite3"
@@ -235,13 +307,21 @@ class RegionalMonitorTests(unittest.TestCase):
     def test_notification_feed_and_native_push_format_regional_episode(self):
         with self.conn:
             episode = self.conn.execute("""INSERT INTO regional_episodes
-                (started_at,last_seen_at,level,targets_json,sources_json)
-                VALUES (?,?,?,?,?)""", (stamp(NOW), stamp(NOW), 2, '["JP","CN"]', '["http","netflows"]')).lastrowid
+                (started_at,last_seen_at,level,targets_json,sources_json,alert_type)
+                VALUES (?,?,?,?,?,'threshold')""", (stamp(NOW), stamp(NOW), 2, '["JP","CN"]', '["http","netflows"]')).lastrowid
             self.conn.execute("INSERT INTO alert_notifications(source,event_key,level,created_at) VALUES ('region',?,?,?)",
                               (str(episode), 2, stamp(NOW)))
+            local_episode = self.conn.execute("""INSERT INTO regional_episodes
+                (started_at,last_seen_at,level,targets_json,sources_json,alert_type)
+                VALUES (?,?,?,?,?,'location')""", (stamp(NOW), stamp(NOW), 1, '["JP"]', '["http"]')).lastrowid
+            self.conn.execute("INSERT INTO alert_notifications(source,event_key,level,created_at) VALUES ('region',?,?,?)",
+                              (str(local_episode), 1, stamp(NOW)))
         page = notification_feed.notification_page(self.conn)
-        self.assertIn("JP, CN", page["items"][0]["body"])
-        self.assertIn("crítico", page["items"][0]["title"])
+        threshold = next(item for item in page["items"] if item["region_alert_type"] == "threshold")
+        local = next(item for item in page["items"] if item["region_alert_type"] == "location")
+        self.assertIn("JP, CN", threshold["body"])
+        self.assertIn("múltiplas localidades", threshold["title"])
+        self.assertIn("Interrupção regional identificada", local["title"])
 
         class Settings:
             def target(self): return ("ntfy", "topic")
@@ -250,9 +330,16 @@ class RegionalMonitorTests(unittest.TestCase):
 
         sender = PushNotifications(self.path, "test-topic")
         sender.settings = Settings()
-        sender._send({"source": "region", "level": 2, "region_targets": '["JP","CN"]'})
+        sender._send({"source": "region", "level": 2, "region_targets": '["JP","CN"]',
+                      "region_alert_type": "threshold", "region_sources": '["http","netflows"]'})
         self.assertEqual(sender.settings.result[2], "5")
         self.assertIn("JP, CN", sender.settings.result[1])
+        self.assertIn("HTTP/NETFLOWS", sender.settings.result[1])
+        sender._send({"source": "region", "level": 1, "region_targets": '["JP"]',
+                      "region_alert_type": "location", "region_sources": '["http"]'})
+        self.assertEqual(sender.settings.result[0], "Interrupcao regional identificada")
+        self.assertEqual(sender.settings.result[2], "3")
+        self.assertIn("HTTP", sender.settings.result[1])
 
     def test_notification_feed_and_push_cover_country_continent_and_source_anomaly(self):
         with self.conn:

@@ -121,12 +121,20 @@ namespace BlackoutRadar
             if (language != "en") return n.title;
             string t = n.title;
             if (t.StartsWith("TESTE — ")) t = "TEST — " + t.Substring(8);
-            return t.Replace("Novo outage de rede", "New network outage").Replace("Anomalia de tráfego: ", "Traffic anomaly: ").Replace("sistema não informado", "unknown system");
+            return t.Replace("Novo outage de rede", "New network outage").Replace("Anomalia de tráfego: ", "Traffic anomaly: ")
+                .Replace("Interrupção regional crítica", "Critical regional interruption")
+                .Replace("Interrupção regional identificada", "Regional interruption detected")
+                .Replace("Alerta regional: múltiplas localidades em 30 minutos", "Regional alert: multiple locations within 30 minutes")
+                .Replace("Alerta regional crítico", "Critical regional alert")
+                .Replace("Alerta regional persistente", "Persistent regional alert")
+                .Replace("sistema não informado", "unknown system");
         }
         public static string Body(string language, Notice n)
         {
             if (language != "en") return n.body;
             return n.body.Replace("Interrupção de rede: ", "Network outage: ").Replace("local não informado", "location not provided")
+                .Replace("Localidade: ", "Location: ").Replace("Localidades: ", "Locations: ")
+                .Replace("Indicadores: ", "Metrics: ")
                 .Replace("Nível significativo", "Significant level").Replace("Nível intermediário", "Intermediate level").Replace("sistema não informado", "unknown system");
         }
     }

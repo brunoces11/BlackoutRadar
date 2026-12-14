@@ -38,6 +38,17 @@ namespace BlackoutRadar
                 Notice translated = Item(7, "os", 2); translated.title = "TESTE — Anomalia de tráfego: WINDOWS"; translated.body = "Nível significativo";
                 Check(Language.Title("en", translated) == "TEST — Traffic anomaly: WINDOWS" && Language.Body("en", translated) == "Significant level", "Translate alert text");
                 Check(Language.Title("pt", translated) == translated.title && Language.Body("pt", translated) == translated.body, "Portuguese alert unchanged");
+                Notice regionalNotice = Item(8, "region", 1);
+                regionalNotice.title = "Interrupção regional identificada"; regionalNotice.body = "Localidade: JP · Indicadores: HTTP";
+                Check(Language.Title("en", regionalNotice) == "Regional interruption detected" &&
+                    Language.Body("en", regionalNotice) == "Location: JP · Metrics: HTTP", "Translate regional individual alert");
+                regionalNotice.title = "Alerta regional: múltiplas localidades em 30 minutos";
+                regionalNotice.body = "Localidades: JP, CN · Indicadores: HTTP/NETFLOWS";
+                Check(Language.Title("en", regionalNotice) == "Regional alert: multiple locations within 30 minutes" &&
+                    Language.Body("en", regionalNotice) == "Locations: JP, CN · Metrics: HTTP/NETFLOWS", "Translate regional threshold alert");
+                Check(ClientModel.Sound(Item(9, "region", 1)) == "apito_03_grave.wav" &&
+                    ClientModel.Sound(Item(10, "region", 2)) == "apito_09_harmonico.wav",
+                    "Regional local and cumulative alerts use separate severity sounds");
                 model.State.Enabled = false; Check(model.Due(100).Count == 0, "Disabled means silent");
                 model.State.Enabled = true; Check(model.Due(100).Count == 2, "Resume unread alerts");
                 model.Apply(Page(4, 4)); Check(model.State.Notices.Count == 4, "No duplicate on empty page");

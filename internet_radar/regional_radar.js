@@ -89,8 +89,17 @@
         renderMetric(row, location.netflows, 'netflows');
         renderMetric(row, location.bgp, 'bgp');
         const state = locationState(location);
-        const signal = cell(row, label(state), 'regional-status');
+        const signal = cell(row, '', 'regional-status');
         signal.dataset.state = state;
+        const statusContent = document.createElement('span');
+        statusContent.className = 'country-status';
+        const dot = document.createElement('i');
+        dot.className = `country-dot ${state}`;
+        dot.setAttribute('aria-hidden', 'true');
+        const statusText = document.createElement('span');
+        statusText.textContent = label(state);
+        statusContent.append(dot, statusText);
+        signal.append(statusContent);
         body.append(row);
       }
       if (!locations.length) {
@@ -102,17 +111,16 @@
       if (episode) {
         const targetCount = episode.targets?.length || 0;
         alert.dataset.level = episode.level === 2 ? 'critical' : 'relevant';
-        alert.textContent = `${episode.level === 2 ? label('critical') : label('relevant')}: ` +
-          (english() ? `persistent regional signal in ${targetCount} locations · ${episode.targets.join(', ')}` :
-            `sinal regional persistente em ${targetCount} localidades · ${episode.targets.join(', ')}`);
+        alert.textContent = (english() ? `Two-location alert active in ${targetCount} locations · ${episode.targets.join(', ')}` :
+          `Alerta coletivo ativo em ${targetCount} localidades · ${episode.targets.join(', ')}`);
       } else {
-        const persistent = locations.filter(location => locationState(location) === 'relevant' ||
-          locationState(location) === 'critical').length;
-        alert.dataset.level = persistent ? 'relevant' : 'normal';
-        alert.textContent = persistent
-          ? (english() ? `Local signals in ${persistent} locations; regional alert threshold not reached.` :
-            `${persistent} localidades com sinal local; critério de alerta regional ainda não atingido.`)
-          : (english() ? 'No persistent regional alert.' : 'Sem alerta regional persistente.');
+        const localStates = locations.map(locationState);
+        const signaled = localStates.filter(state => state === 'relevant' || state === 'critical').length;
+        alert.dataset.level = localStates.includes('critical') ? 'critical' : signaled ? 'relevant' : 'normal';
+        alert.textContent = signaled
+          ? (english() ? `Individual alert active in ${signaled} locations; the two-location threshold is not active.` :
+            `Alerta individual ativo em ${signaled} localidades; limiar de duas localidades não atingido.`)
+          : (english() ? 'No active regional interruption.' : 'Sem interrupção regional ativa.');
       }
       const parts = [
         `${english() ? 'Coverage' : 'Cobertura'}: ${data?.ready || 0}/${data?.targets || 11} ${english() ? `locations with all ${data?.feeds || 2} feeds` : `localidades com todas as ${data?.feeds || 2} fontes`}`,

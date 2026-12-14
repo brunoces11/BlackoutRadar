@@ -16,6 +16,7 @@ HISTORY_DAYS = 30
 MIN_CALIBRATION = 200
 PERSISTENCE_SAMPLES = 3
 PERSISTENCE_REQUIRED = 2
+REGIONAL_ALERT_WINDOW = timedelta(minutes=30)
 RIPE_INTERVAL = timedelta(minutes=5)
 RIPE_POLL_INTERVAL = timedelta(minutes=30)
 RIPE_REQUEST_TIMEOUT = 10
@@ -63,14 +64,23 @@ def initialize(conn):
             episode_id INTEGER PRIMARY KEY AUTOINCREMENT,
             started_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
             ended_at TEXT, level INTEGER NOT NULL,
-            targets_json TEXT NOT NULL, sources_json TEXT NOT NULL
+            targets_json TEXT NOT NULL, sources_json TEXT NOT NULL,
+            alert_type TEXT NOT NULL DEFAULT 'regional'
         );
         CREATE TABLE IF NOT EXISTS regional_alert_state (
             id INTEGER PRIMARY KEY CHECK(id=1), active_episode_id INTEGER,
             last_evaluated_at TEXT, clear_streak INTEGER NOT NULL DEFAULT 0
         );
         INSERT OR IGNORE INTO regional_alert_state(id) VALUES (1);
+        CREATE TABLE IF NOT EXISTS regional_location_alert_state (
+            location TEXT PRIMARY KEY, active_episode_id INTEGER,
+            current_status TEXT NOT NULL DEFAULT 'normal',
+            clear_streak INTEGER NOT NULL DEFAULT 0
+        );
     """)
+    episode_columns = {row[1] for row in conn.execute("PRAGMA table_info(regional_episodes)")}
+    if "alert_type" not in episode_columns:
+        conn.execute("ALTER TABLE regional_episodes ADD COLUMN alert_type TEXT NOT NULL DEFAULT 'regional'")
 
 
 def group_parameters(source):
@@ -410,44 +420,114 @@ def _evaluate_alert(conn, bucket, metrics):
     bucket_text = stamp(bucket)
     if state["last_evaluated_at"] and bucket_text <= state["last_evaluated_at"]:
         return []
-    targets, sources, dual_critical = set(), set(), False
+    created = []
+    active_sources = set()
     for code in TARGET_CODES:
-        active_sources = []
         current = {}
         for source in REGIONAL_SOURCES:
             analysis = metrics.get((source, code), {})
             samples = analysis.get("samples", [])
             aligned = analysis.get("latest") is not None and stamp(analysis["latest"]) == bucket_text
-            persistent = aligned and is_persistent(samples)
-            if persistent:
-                active_sources.append(source)
             matching = next((row for row in reversed(samples) if row["bucket_at"] == bucket_text), None)
-            current[source] = matching
-        if active_sources:
-            targets.add(code)
-            sources.update(active_sources)
-        critical_sources = {source for source, sample in current.items()
-                            if sample and sample["status"] == "critical"}
-        paired = ({"http", "netflows"} <= critical_sources
-                  or ("bgp" in critical_sources and bool(critical_sources & {"http", "netflows"})))
-        if paired:
-            dual_critical = True
-            targets.add(code)
-            sources.update(critical_sources)
-    triggered = len(targets) >= 2 or dual_critical
-    level = 2 if dual_critical else 1
-    created = []
+            current[source] = matching if aligned else None
+        observed = {source: sample for source, sample in current.items()
+                    if sample and sample["status"] in ("normal", "relevant", "critical")}
+        if not observed:
+            status = "unknown"
+        elif any(sample["status"] == "critical" for sample in observed.values()):
+            status = "critical"
+        elif any(sample["status"] == "relevant" for sample in observed.values()):
+            status = "relevant"
+        else:
+            status = "normal"
+        sources = {source for source, sample in observed.items()
+                   if sample["status"] in ("relevant", "critical")}
+        location = conn.execute("SELECT * FROM regional_location_alert_state WHERE location=?",
+                                (code,)).fetchone()
+        active_episode_id = location["active_episode_id"] if location else None
+        previous_status = location["current_status"] if location else "normal"
+        clear_streak = location["clear_streak"] if location else 0
+        if status in ("relevant", "critical"):
+            active_sources.update(sources)
+            level = 2 if status == "critical" else 1
+            if active_episode_id is None:
+                active_episode_id = conn.execute("""INSERT INTO regional_episodes
+                    (started_at,last_seen_at,level,targets_json,sources_json,alert_type)
+                    VALUES (?,?,?,?,?,'location')""",
+                    (bucket_text, bucket_text, level, json.dumps([code]),
+                     json.dumps(sorted(sources)))).lastrowid
+                notification = conn.execute("""INSERT INTO alert_notifications
+                    (source,event_key,level,created_at) VALUES ('region',?,?,?)""",
+                    (str(active_episode_id), level, bucket_text)).lastrowid
+                created.append(notification)
+            else:
+                episode = conn.execute("SELECT level,sources_json FROM regional_episodes WHERE episode_id=?",
+                                       (active_episode_id,)).fetchone()
+                all_sources = set(json.loads(episode["sources_json"])) | sources
+                conn.execute("""UPDATE regional_episodes SET last_seen_at=?,level=?,sources_json=?
+                    WHERE episode_id=?""",
+                    (bucket_text, max(level, episode["level"]), json.dumps(sorted(all_sources)), active_episode_id))
+                if status == "critical" and previous_status != "critical":
+                    notification = conn.execute("""INSERT OR IGNORE INTO alert_notifications
+                        (source,event_key,level,created_at) VALUES ('region',?,?,?)""",
+                        (str(active_episode_id), 2, bucket_text)).lastrowid
+                    if notification:
+                        created.append(notification)
+            conn.execute("""INSERT INTO regional_location_alert_state
+                (location,active_episode_id,current_status,clear_streak) VALUES (?,?,?,0)
+                ON CONFLICT(location) DO UPDATE SET active_episode_id=excluded.active_episode_id,
+                current_status=excluded.current_status,clear_streak=0""",
+                (code, active_episode_id, status))
+        elif status == "normal":
+            if active_episode_id is not None:
+                clear_streak += 1
+                if clear_streak >= PERSISTENCE_SAMPLES:
+                    conn.execute("UPDATE regional_episodes SET ended_at=? WHERE episode_id=? AND ended_at IS NULL",
+                                 (bucket_text, active_episode_id))
+                    active_episode_id, previous_status, clear_streak = None, "normal", 0
+                conn.execute("""INSERT INTO regional_location_alert_state
+                    (location,active_episode_id,current_status,clear_streak) VALUES (?,?,?,?)
+                    ON CONFLICT(location) DO UPDATE SET active_episode_id=excluded.active_episode_id,
+                    current_status=excluded.current_status,clear_streak=excluded.clear_streak""",
+                    (code, active_episode_id, previous_status if active_episode_id else "normal", clear_streak))
+            else:
+                conn.execute("""INSERT OR IGNORE INTO regional_location_alert_state
+                    (location,active_episode_id,current_status,clear_streak) VALUES (?,NULL,'normal',0)""",
+                    (code,))
+
+    window_start = stamp(bucket - REGIONAL_ALERT_WINDOW)
+    recent_targets, recent_sources = set(), set()
+    recent_rows = conn.execute("""SELECT targets_json,sources_json FROM regional_episodes
+        WHERE alert_type='location' AND started_at>=? AND started_at<=?""",
+        (window_start, bucket_text)).fetchall()
+    for row in recent_rows:
+        recent_targets.update(json.loads(row["targets_json"]))
+        recent_sources.update(json.loads(row["sources_json"]))
+    current_active = {row["location"] for row in conn.execute("""SELECT location
+        FROM regional_location_alert_state WHERE active_episode_id IS NOT NULL""")}
+    target_count_met = len(recent_targets) >= 2 or len(current_active) >= 2
+    targets = recent_targets | current_active
+    sources = recent_sources | active_sources
     with conn:
-        if triggered:
-            episode_id = state["active_episode_id"]
+        episode_id = state["active_episode_id"]
+        if episode_id is not None:
+            active_episode = conn.execute("SELECT alert_type FROM regional_episodes WHERE episode_id=?",
+                                          (episode_id,)).fetchone()
+            if active_episode and active_episode["alert_type"] != "threshold":
+                conn.execute("UPDATE regional_episodes SET ended_at=? WHERE episode_id=? AND ended_at IS NULL",
+                             (bucket_text, episode_id))
+                episode_id = None
+            if episode_id is None:
+                conn.execute("UPDATE regional_alert_state SET active_episode_id=NULL WHERE id=1")
+        if target_count_met:
             if episode_id is None:
                 episode_id = conn.execute("""INSERT INTO regional_episodes
-                    (started_at,last_seen_at,level,targets_json,sources_json)
-                    VALUES (?,?,?,?,?)""", (bucket_text, bucket_text, level,
+                    (started_at,last_seen_at,level,targets_json,sources_json,alert_type)
+                    VALUES (?,?,?,?,?,'threshold')""", (bucket_text, bucket_text, 2,
                     json.dumps(sorted(targets)), json.dumps(sorted(sources)))).lastrowid
                 notification = conn.execute("""INSERT INTO alert_notifications
                     (source,event_key,level,created_at) VALUES ('region',?,?,?)""",
-                    (str(episode_id), level, bucket_text)).lastrowid
+                    (str(episode_id), 2, bucket_text)).lastrowid
                 created.append(notification)
                 conn.execute("UPDATE regional_alert_state SET active_episode_id=?,last_evaluated_at=?,clear_streak=0 WHERE id=1",
                              (episode_id, bucket_text))
@@ -456,29 +536,17 @@ def _evaluate_alert(conn, bucket, metrics):
                                         (episode_id,)).fetchone()
                 old_targets = set(json.loads(episode["targets_json"]))
                 old_sources = set(json.loads(episode["sources_json"]))
-                highest = max(level, episode["level"])
                 conn.execute("""UPDATE regional_episodes SET last_seen_at=?,level=?,
-                    targets_json=?,sources_json=? WHERE episode_id=?""",
-                    (bucket_text, highest, json.dumps(sorted(old_targets | targets)),
+                    targets_json=?,sources_json=?,alert_type='threshold' WHERE episode_id=?""",
+                    (bucket_text, 2, json.dumps(sorted(old_targets | targets)),
                      json.dumps(sorted(old_sources | sources)), episode_id))
-                if level > episode["level"]:
-                    notification = conn.execute("""INSERT OR IGNORE INTO alert_notifications
-                        (source,event_key,level,created_at) VALUES ('region',?,?,?)""",
-                        (str(episode_id), level, bucket_text)).lastrowid
-                    if notification:
-                        created.append(notification)
                 conn.execute("UPDATE regional_alert_state SET last_evaluated_at=?,clear_streak=0 WHERE id=1",
                              (bucket_text,))
-        elif state["active_episode_id"] is not None:
-            clear_streak = state["clear_streak"] + 1
-            if clear_streak >= PERSISTENCE_SAMPLES:
-                conn.execute("UPDATE regional_episodes SET ended_at=? WHERE episode_id=? AND ended_at IS NULL",
-                             (bucket_text, state["active_episode_id"]))
-                conn.execute("UPDATE regional_alert_state SET active_episode_id=NULL,last_evaluated_at=?,clear_streak=0 WHERE id=1",
-                             (bucket_text,))
-            else:
-                conn.execute("UPDATE regional_alert_state SET last_evaluated_at=?,clear_streak=? WHERE id=1",
-                             (bucket_text, clear_streak))
+        elif episode_id is not None:
+            conn.execute("UPDATE regional_episodes SET ended_at=? WHERE episode_id=? AND ended_at IS NULL",
+                         (bucket_text, episode_id))
+            conn.execute("UPDATE regional_alert_state SET active_episode_id=NULL,last_evaluated_at=?,clear_streak=0 WHERE id=1",
+                         (bucket_text,))
         else:
             conn.execute("UPDATE regional_alert_state SET last_evaluated_at=?,clear_streak=0 WHERE id=1",
                          (bucket_text,))
@@ -674,6 +742,7 @@ def status(conn, now):
             "errors": {source: row["error"] for source, row in collections.items() if row["error"]},
             "episode": ({"id": active["episode_id"], "started_at": active["started_at"],
                          "last_seen_at": active["last_seen_at"], "level": active["level"],
+                         "type": active["alert_type"],
                          "targets": json.loads(active["targets_json"]),
                          "sources": json.loads(active["sources_json"])} if active else None),
             "alerts": {"total": counts["total"], "pending": counts["pending"]}}

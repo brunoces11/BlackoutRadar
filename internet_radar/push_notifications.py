@@ -148,8 +148,20 @@ class PushNotifications:
             priority = "5" if row["level"] == 2 else "3"
         elif row["source"] == "region":
             targets = json.loads(row["region_targets"] or "[]")
-            title = "Alerta regional critico" if row["level"] == 2 else "Alerta regional persistente"
-            message = "Sinal em " + (", ".join(targets) or "localidades nao informadas")
+            alert_type = row["region_alert_type"] if "region_alert_type" in row.keys() else "regional"
+            if alert_type == "location":
+                title = "Interrupcao regional critica" if row["level"] == 2 else "Interrupcao regional identificada"
+                message = "Localidade: " + (", ".join(targets) or "nao informada")
+            elif alert_type == "threshold":
+                title = "Alerta regional: multiplas localidades em 30 minutos"
+                message = "Localidades: " + (", ".join(targets) or "nao informadas")
+            else:
+                title = "Alerta regional critico" if row["level"] == 2 else "Alerta regional persistente"
+                message = "Sinal em " + (", ".join(targets) or "localidades nao informadas")
+            if "region_sources" in row.keys():
+                sources = json.loads(row["region_sources"] or "[]")
+                if sources:
+                    message += " - Indicadores: " + "/".join(sources).upper()
             priority = "5" if row["level"] == 2 else "3"
         elif row["source"] == "country":
             title = "Desvio critico por pais" if row["level"] == 2 else "Desvio relevante por pais"
@@ -187,7 +199,8 @@ class PushNotifications:
                     conn.row_factory = sqlite3.Row
                     row = conn.execute("""SELECT n.notification_id,n.source,n.level,
                         o.location,o.is_simulation,e.os,r.targets_json AS region_targets,
-                        r.sources_json AS region_sources,c.country AS country_code,c.variation AS country_variation,
+                        r.sources_json AS region_sources,r.alert_type AS region_alert_type,
+                        c.country AS country_code,c.variation AS country_variation,
                         t.continent AS continent_code,t.source AS continent_source,t.delta_pct AS continent_delta,
                         a.status AS anomaly_status,a.country_codes AS anomaly_countries
                         FROM alert_notifications n
