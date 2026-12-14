@@ -41,6 +41,11 @@ namespace BlackoutRadar
                 model.State.Enabled = false; Check(model.Due(100).Count == 0, "Disabled means silent");
                 model.State.Enabled = true; Check(model.Due(100).Count == 2, "Resume unread alerts");
                 model.Apply(Page(4, 4)); Check(model.State.Notices.Count == 4, "No duplicate on empty page");
+                ClientModel newSources = new ClientModel(new ClientState());
+                Feed signalPage = Page(3, 3, Item(1, "country", 1), Item(2, "continent", 2), Item(3, "anomaly", 1));
+                signalPage.bootstrap = true; newSources.Apply(signalPage);
+                Check(newSources.State.Notices.Count == 3 && newSources.Due(0).Count == 0,
+                    "Country, continent and traffic anomaly sources are accepted without replaying history");
                 long oldCursor = model.State.Cursor; int oldCount = model.State.Notices.Count;
                 bool rejected = false;
                 try { model.Apply(Page(6, 6, Item(5, "outage", 1), Item(6, "invalid", 1))); }

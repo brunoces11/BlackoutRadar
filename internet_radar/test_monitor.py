@@ -93,6 +93,14 @@ class HistoricalImportTests(unittest.TestCase):
         self.conn.execute("UPDATE alert_state SET initialized=1")
         self.conn.commit()
 
+    def test_source_anomaly_alerts_start_after_baseline_and_deduplicate(self):
+        self.assertEqual(radar.record_anomaly_alerts(self.conn, []), [])
+        self.assertEqual(radar.record_anomaly_alerts(self.conn, ["existing-anomaly"]), [1])
+        first = radar.record_anomaly_alerts(self.conn, ["new-anomaly"])
+        self.assertEqual(len(first), 1)
+        self.assertEqual(self.conn.execute("SELECT source FROM alert_notifications ORDER BY notification_id DESC LIMIT 1").fetchone()[0], "anomaly")
+        self.assertEqual(radar.record_anomaly_alerts(self.conn, ["new-anomaly"]), [])
+
     def test_paginated_backfill_is_idempotent_and_does_not_create_old_alerts(self):
         radar.record_outage_alerts(self.conn, [{"id":"existing-pending", "startDate":radar.stamp(NOW)}])
         notifications = radar.pending_notifications(self.conn)

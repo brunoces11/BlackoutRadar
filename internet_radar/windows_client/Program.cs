@@ -69,7 +69,7 @@ namespace BlackoutRadar
                 DateTimeOffset when;
                 if (notice.notification_id <= previous || notice.notification_id > feed.cursor ||
                     (State.Initialized && !feed.bootstrap && notice.notification_id <= State.Cursor) ||
-                    (notice.source != "outage" && notice.source != "os") ||
+                    !(new[] { "outage", "os", "region", "country", "continent", "anomaly" }.Contains(notice.source)) ||
                     (notice.level != 1 && notice.level != 2) || String.IsNullOrWhiteSpace(notice.title) ||
                     notice.title.Length > 512 || notice.body == null || notice.body.Length > 2048 ||
                     !DateTimeOffset.TryParse(notice.created_at, CultureInfo.InvariantCulture, DateTimeStyles.None, out when))
@@ -143,7 +143,8 @@ namespace BlackoutRadar
                     ClientState state = Json.Deserialize<ClientState>(File.ReadAllText(candidate, Encoding.UTF8));
                     if (state != null && state.Notices != null && state.Cursor >= 0 &&
                         state.Notices.All(n => n != null && n.notification_id > 0 && n.title != null && n.body != null &&
-                            (n.source == "outage" || n.source == "os") && (n.level == 1 || n.level == 2))) return state;
+                            new[] { "outage", "os", "region", "country", "continent", "anomaly" }.Contains(n.source) &&
+                            (n.level == 1 || n.level == 2))) return state;
                 }
                 catch (Exception) { }
             }

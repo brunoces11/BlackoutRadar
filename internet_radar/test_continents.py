@@ -59,6 +59,23 @@ class ContinentalTests(unittest.TestCase):
         self.assertEqual(len(points), 91 * 24 - 2)
         self.assertTrue(all(abs(p[1] - 50) < 1e-9 and abs(p[2]) < 1e-9 for p in points))
 
+    def test_continent_alert_uses_historical_drop_threshold_and_deduplicates(self):
+        current = NOW - cm.HOUR
+        with self.conn:
+            for index in range(700):
+                hour = current - (index + 1) * cm.HOUR
+                self.conn.execute("""INSERT INTO continental_history
+                    (source,continent,hour,score,delta_pct) VALUES ('http','EU',?,?,0)""",
+                    (cm.stamp(hour), 50))
+            self.conn.execute("""INSERT INTO continental_history
+                (source,continent,hour,score,delta_pct) VALUES ('http','EU',?,?, -10)""",
+                (cm.stamp(current), 45))
+        notices = cm.record_alert(self.conn, "http", "EU", NOW)
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(self.conn.execute("SELECT source FROM alert_notifications").fetchone()[0], "continent")
+        self.assertEqual(self.conn.execute("SELECT level FROM alert_notifications").fetchone()[0], 2)
+        self.assertEqual(cm.record_alert(self.conn, "http", "EU", NOW + cm.HOUR), [])
+
     def test_median_excludes_current_and_requires_exactly_thirty_valid_peers(self):
         hour = int((NOW - cm.HOUR).timestamp() // 3600)
         values = {hour - d * 24: .2 if d <= 15 else .8 for d in range(1, 31)}

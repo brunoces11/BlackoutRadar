@@ -13,10 +13,16 @@ def notification_page(conn, after=None, limit=100):
     bootstrap = after is None or reset
     rows = conn.execute("""SELECT n.notification_id,n.source,n.level,n.created_at,
         o.location,o.is_simulation,e.os,r.targets_json AS region_targets,
-        r.sources_json AS region_sources FROM alert_notifications n
+        r.sources_json AS region_sources,c.country AS country_code,c.variation AS country_variation,
+        t.continent AS continent_code,t.source AS continent_source,t.delta_pct AS continent_delta,
+        a.status AS anomaly_status,a.country_codes AS anomaly_countries
+        FROM alert_notifications n
         LEFT JOIN outage_alerts o ON n.source='outage' AND o.outage_id=n.event_key
         LEFT JOIN os_episodes e ON n.source='os' AND n.event_key=CAST(e.episode_id AS TEXT)
         LEFT JOIN regional_episodes r ON n.source='region' AND n.event_key=CAST(r.episode_id AS TEXT)
+        LEFT JOIN country_alert_episodes c ON n.source='country' AND n.event_key=CAST(c.episode_id AS TEXT)
+        LEFT JOIN continental_alert_episodes t ON n.source='continent' AND n.event_key=CAST(t.episode_id AS TEXT)
+        LEFT JOIN events a ON n.source='anomaly' AND a.source='anomalies' AND a.event_id=n.event_key
         WHERE n.notification_id<=? AND n.notification_id>?
         ORDER BY n.notification_id """ + ("DESC" if bootstrap else "ASC") + " LIMIT ?",
         (head, 0 if bootstrap else after, limit)).fetchall()
@@ -32,13 +38,30 @@ def notification_page(conn, after=None, limit=100):
         elif item["source"] == "os":
             title = "Anomalia de tráfego: " + (item["os"] or "sistema não informado")
             body = "Nível " + ("significativo" if item["level"] == 2 else "intermediário")
-        else:
+        elif item["source"] == "region":
             targets = json.loads(item["region_targets"] or "[]")
             sources = json.loads(item["region_sources"] or "[]")
             title = "Alerta regional crítico" if item["level"] == 2 else "Alerta regional persistente"
             body = "Localidades: " + (", ".join(targets) or "não informado")
             if sources:
                 body += " · Indicadores: " + "/".join(sources).upper()
+        elif item["source"] == "country":
+            title = "Desvio crítico por país" if item["level"] == 2 else "Desvio relevante por país"
+            body = "País: " + (item["country_code"] or "não informado") + " · HTTP/HTTPS"
+            if item["country_variation"] is not None:
+                body += " · " + f"{item['country_variation']:+.1f}%".replace("-", "−").replace(".", ",")
+        elif item["source"] == "continent":
+            title = "Desvio crítico por continente" if item["level"] == 2 else "Desvio relevante por continente"
+            body = (item["continent_code"] or "Continente não informado") + " · " + \
+                (item["continent_source"] or "fonte não informada").upper()
+            if item["continent_delta"] is not None:
+                body += " · " + f"{item['continent_delta']:+.1f}%".replace("-", "−").replace(".", ",")
+        else:
+            title = "Anomalia de tráfego reportada"
+            countries = json.loads(item["anomaly_countries"] or "[]")
+            body = "Status: " + (item["anomaly_status"] or "não informado")
+            if countries:
+                body += " · Países: " + ", ".join(countries)
         item.update(title=("TESTE — " if simulation else "") + title,
                     body=body[:500], simulation=simulation,
                     url="/?notification=" + str(item["notification_id"]))

@@ -30,6 +30,12 @@ def initialize(conn):
             variation REAL, relevant_drop REAL, critical_drop REAL,
             source_updated_at TEXT, error TEXT
         );
+        CREATE TABLE IF NOT EXISTS country_alert_episodes (
+            episode_id INTEGER PRIMARY KEY AUTOINCREMENT, country TEXT NOT NULL,
+            started_at TEXT NOT NULL, ended_at TEXT, level INTEGER NOT NULL,
+            variation REAL NOT NULL,
+            UNIQUE(country, started_at)
+        );
     """)
     columns = {r[1] for r in conn.execute("PRAGMA table_info(country_traffic_rank)")}
     for column in ("reference_start", "rank_requested_end"):
@@ -262,6 +268,47 @@ def collect(client, now, reference_end, request_error=RuntimeError):
     with conn:
         conn.execute("UPDATE country_traffic_rank SET attempted_at=?,error=? WHERE id=1",
                      (stamp(now), "; ".join(errors) or None))
+    return record_alerts(conn, now)
+
+
+def record_alerts(conn, now):
+    """Notify once per country episode, and again only when it turns critical."""
+    rank = conn.execute("SELECT current_hour FROM country_traffic_rank WHERE id=1").fetchone()
+    if not rank or not rank[0]:
+        return []
+    current_hour = rank[0]
+    rows = conn.execute("""SELECT * FROM country_traffic_measurements
+        WHERE hour=? AND error IS NULL AND variation IS NOT NULL""", (current_hour,)).fetchall()
+    created = []
+    with conn:
+        for row in rows:
+            level = (2 if -row["variation"] >= row["critical_drop"] and row["variation"] < 0 else
+                     1 if -row["variation"] > row["relevant_drop"] else 0)
+            active = conn.execute("SELECT * FROM country_alert_episodes WHERE country=? AND ended_at IS NULL",
+                                  (row["country"],)).fetchone()
+            if not level:
+                if active:
+                    conn.execute("UPDATE country_alert_episodes SET ended_at=? WHERE episode_id=?",
+                                 (stamp(now), active["episode_id"]))
+                continue
+            if active and level <= active["level"]:
+                conn.execute("UPDATE country_alert_episodes SET variation=? WHERE episode_id=?",
+                             (row["variation"], active["episode_id"]))
+                continue
+            if active:
+                episode_id = active["episode_id"]
+                conn.execute("UPDATE country_alert_episodes SET level=?,variation=? WHERE episode_id=?",
+                             (level, row["variation"], episode_id))
+            else:
+                episode_id = conn.execute("""INSERT INTO country_alert_episodes
+                    (country,started_at,level,variation) VALUES (?,?,?,?)""",
+                    (row["country"], row["hour"], level, row["variation"])).lastrowid
+            notification_id = conn.execute("""INSERT OR IGNORE INTO alert_notifications
+                (source,event_key,level,created_at) VALUES ('country',?,?,?)""",
+                (str(episode_id), level, stamp(now))).lastrowid
+            if notification_id:
+                created.append(notification_id)
+    return created
 
 
 def record_error(conn, now, error):

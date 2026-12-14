@@ -146,11 +146,31 @@ class PushNotifications:
             level = "altissimo" if row["level"] == 2 else "intermediario"
             message = "Anomalia em " + (row["os"] or "sistema desconhecido") + ": nivel " + level
             priority = "5" if row["level"] == 2 else "3"
-        else:
+        elif row["source"] == "region":
             targets = json.loads(row["region_targets"] or "[]")
             title = "Alerta regional critico" if row["level"] == 2 else "Alerta regional persistente"
             message = "Sinal em " + (", ".join(targets) or "localidades nao informadas")
             priority = "5" if row["level"] == 2 else "3"
+        elif row["source"] == "country":
+            title = "Desvio critico por pais" if row["level"] == 2 else "Desvio relevante por pais"
+            message = "Pais: " + (row["country_code"] or "nao informado") + " - HTTP/HTTPS"
+            if row["country_variation"] is not None:
+                message += " - " + f"{row['country_variation']:+.1f}%"
+            priority = "5" if row["level"] == 2 else "3"
+        elif row["source"] == "continent":
+            title = "Desvio critico por continente" if row["level"] == 2 else "Desvio relevante por continente"
+            message = (row["continent_code"] or "Continente nao informado") + " - " + \
+                (row["continent_source"] or "fonte nao informada").upper()
+            if row["continent_delta"] is not None:
+                message += " - " + f"{row['continent_delta']:+.1f}%"
+            priority = "5" if row["level"] == 2 else "3"
+        else:
+            title = "Anomalia de trafego reportada"
+            countries = json.loads(row["anomaly_countries"] or "[]")
+            message = "Status: " + (row["anomaly_status"] or "nao informado")
+            if countries:
+                message += " - Paises: " + ", ".join(countries)
+            priority = "5"
         self.settings.send(provider, credentials, title, message, priority)
 
     def _run(self):
@@ -167,10 +187,16 @@ class PushNotifications:
                     conn.row_factory = sqlite3.Row
                     row = conn.execute("""SELECT n.notification_id,n.source,n.level,
                         o.location,o.is_simulation,e.os,r.targets_json AS region_targets,
-                        r.sources_json AS region_sources FROM alert_notifications n
+                        r.sources_json AS region_sources,c.country AS country_code,c.variation AS country_variation,
+                        t.continent AS continent_code,t.source AS continent_source,t.delta_pct AS continent_delta,
+                        a.status AS anomaly_status,a.country_codes AS anomaly_countries
+                        FROM alert_notifications n
                         LEFT JOIN outage_alerts o ON n.source='outage' AND o.outage_id=n.event_key
                         LEFT JOIN os_episodes e ON n.source='os' AND CAST(n.event_key AS INTEGER)=e.episode_id
                         LEFT JOIN regional_episodes r ON n.source='region' AND CAST(n.event_key AS INTEGER)=r.episode_id
+                        LEFT JOIN country_alert_episodes c ON n.source='country' AND CAST(n.event_key AS INTEGER)=c.episode_id
+                        LEFT JOIN continental_alert_episodes t ON n.source='continent' AND CAST(n.event_key AS INTEGER)=t.episode_id
+                        LEFT JOIN events a ON n.source='anomaly' AND a.source='anomalies' AND a.event_id=n.event_key
                         WHERE n.notification_id > (SELECT last_id FROM push_cursor WHERE id=1)
                         ORDER BY n.notification_id LIMIT 1""").fetchone()
                     if row is None:

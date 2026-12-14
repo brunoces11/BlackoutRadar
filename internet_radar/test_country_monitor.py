@@ -56,9 +56,7 @@ class FixtureClient:
 
 class CountryTests(unittest.TestCase):
     def setUp(self):
-        self.conn = sqlite3.connect(":memory:")
-        self.conn.row_factory = sqlite3.Row
-        cm.initialize(self.conn)
+        self.conn = radar.connect(Path(":memory:"))
 
     def tearDown(self):
         self.conn.close()
@@ -141,6 +139,25 @@ class CountryTests(unittest.TestCase):
         result = cm.status(self.conn, NOW)
         self.assertEqual(result["countries"], [])
         self.assertFalse(result["fresh"])
+
+    def test_country_alert_episode_notifies_once_and_escalates(self):
+        with self.conn:
+            self.conn.execute("UPDATE country_traffic_rank SET current_hour=? WHERE id=1", (cm.stamp(HOUR),))
+            self.conn.execute("""INSERT INTO country_traffic_measurements
+                (country,hour,attempted_at,variation,relevant_drop,critical_drop,error)
+                VALUES ('BE',?,?, -5.5,5,6,NULL)""", (cm.stamp(HOUR), cm.stamp(NOW)))
+        first = cm.record_alerts(self.conn, NOW)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(self.conn.execute("SELECT source FROM alert_notifications").fetchone()[0], "country")
+        self.assertEqual(cm.record_alerts(self.conn, NOW + timedelta(minutes=15)), [])
+        with self.conn:
+            self.conn.execute("UPDATE country_traffic_measurements SET variation=-8 WHERE country='BE'")
+        self.assertEqual(len(cm.record_alerts(self.conn, NOW + timedelta(minutes=30))), 1)
+        self.assertEqual(self.conn.execute("SELECT level FROM alert_notifications ORDER BY notification_id DESC LIMIT 1").fetchone()[0], 2)
+        with self.conn:
+            self.conn.execute("UPDATE country_traffic_measurements SET variation=0 WHERE country='BE'")
+        self.assertEqual(cm.record_alerts(self.conn, NOW + timedelta(minutes=45)), [])
+        self.assertIsNotNone(self.conn.execute("SELECT ended_at FROM country_alert_episodes").fetchone()[0])
 
     def test_new_hour_prioritizes_visible_top_ten_over_older_bottom_rows(self):
         # A previous hour may have collected the lower-ranked countries first.

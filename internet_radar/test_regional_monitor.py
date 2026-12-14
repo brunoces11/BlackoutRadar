@@ -254,6 +254,42 @@ class RegionalMonitorTests(unittest.TestCase):
         self.assertEqual(sender.settings.result[2], "5")
         self.assertIn("JP, CN", sender.settings.result[1])
 
+    def test_notification_feed_and_push_cover_country_continent_and_source_anomaly(self):
+        with self.conn:
+            country = self.conn.execute("""INSERT INTO country_alert_episodes
+                (country,started_at,level,variation) VALUES ('BE',?,1,-31.7)""",
+                (stamp(NOW),)).lastrowid
+            continent = self.conn.execute("""INSERT INTO continental_alert_episodes
+                (source,continent,started_at,level,delta_pct) VALUES ('http','EU',?,2,-18.2)""",
+                (stamp(NOW),)).lastrowid
+            for source, key, level in (("country", country, 1), ("continent", continent, 2)):
+                self.conn.execute("INSERT INTO alert_notifications(source,event_key,level,created_at) VALUES (?,?,?,?)",
+                                  (source, str(key), level, stamp(NOW)))
+        anomaly = {"uuid": "traffic-anomaly", "startDate": stamp(NOW), "status": "VERIFIED",
+                   "type": "LOCATION", "locationDetails": {"code": "BE"}}
+        new_ids = radar.save_events(self.conn, "anomalies", [anomaly])
+        with self.conn:
+            self.conn.execute("INSERT INTO alert_notifications(source,event_key,level,created_at) VALUES ('anomaly',?,1,?)",
+                              (new_ids[0], stamp(NOW)))
+        items = notification_feed.notification_page(self.conn)["items"]
+        self.assertEqual([item["source"] for item in items], ["country", "continent", "anomaly"])
+        self.assertIn("BE", items[0]["body"])
+        self.assertIn("−31,7%", items[0]["body"])
+        self.assertIn("HTTP", items[1]["body"])
+        self.assertIn("BE", items[2]["body"])
+
+        class Settings:
+            def target(self): return ("ntfy", "topic")
+            def send(self, provider, credentials, title, message, priority):
+                self.result = (title, message, priority)
+
+        sender = PushNotifications(self.path, "test-topic")
+        sender.settings = Settings()
+        sender._send({"source": "country", "level": 1, "country_code": "BE", "country_variation": -31.7})
+        self.assertIn("BE", sender.settings.result[1])
+        self.assertEqual(sender.settings.result[2], "3")
+        self.assertEqual(radar.acknowledge_alerts(self.conn, "signal"), 3)
+
     def test_regional_http_endpoints_and_acknowledgement(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), radar.dashboard_handler(self.path, 900, "UTC"))
         worker = Thread(target=server.serve_forever, daemon=True)

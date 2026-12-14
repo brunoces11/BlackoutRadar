@@ -160,7 +160,7 @@ test('source update label follows the selected language after refresh', async ()
     RadarI18n: {english: true},
     $: id => ids[id] ||= {style: {}},
     fetch: async url => ({ok: true, json: async () => url === '/api/status' ? status : {}}),
-    renderAlerts: () => true, renderOS() {}, renderHealth() {}, clearTimelineDrag() {},
+    renderAlerts: () => true, renderSignalAlerts() {}, renderOS() {}, renderHealth() {}, clearTimelineDrag() {},
     resetTimelineView() {}, drawChart() {}, renderRuns() {}, updateHealthError() {},
     dateText: value => value || '—', ContinentalCharts: {timeSync: {refresh() {}, sync() {}}},
   });

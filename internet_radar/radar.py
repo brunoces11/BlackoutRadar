@@ -162,9 +162,13 @@ def connect(path: Path) -> sqlite3.Connection:
         conn.execute("""CREATE TABLE IF NOT EXISTS alert_state (
             id INTEGER PRIMARY KEY CHECK(id=1), initialized INTEGER NOT NULL
         )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS anomaly_alert_state (
+            id INTEGER PRIMARY KEY CHECK(id=1), initialized INTEGER NOT NULL DEFAULT 0
+        )""")
+        conn.execute("INSERT OR IGNORE INTO anomaly_alert_state(id,initialized) VALUES (1,0)")
         conn.execute("""CREATE TABLE IF NOT EXISTS alert_notifications (
             notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            source TEXT NOT NULL CHECK(source IN ('outage','os','region')),
+            source TEXT NOT NULL CHECK(source IN ('outage','os','region','country','continent','anomaly')),
             event_key TEXT NOT NULL, level INTEGER NOT NULL,
             created_at TEXT NOT NULL, acknowledged_at TEXT,
             UNIQUE(source,event_key,level)
@@ -172,11 +176,12 @@ def connect(path: Path) -> sqlite3.Connection:
         notification_schema = conn.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='alert_notifications'"
         ).fetchone()[0]
-        if "'region'" not in notification_schema:
+        if any(f"'{source}'" not in notification_schema
+               for source in ("region", "country", "continent", "anomaly")):
             conn.execute("ALTER TABLE alert_notifications RENAME TO alert_notifications_legacy")
             conn.execute("""CREATE TABLE alert_notifications (
                 notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source TEXT NOT NULL CHECK(source IN ('outage','os','region')),
+                source TEXT NOT NULL CHECK(source IN ('outage','os','region','country','continent','anomaly')),
                 event_key TEXT NOT NULL, level INTEGER NOT NULL,
                 created_at TEXT NOT NULL, acknowledged_at TEXT,
                 UNIQUE(source,event_key,level)
@@ -353,8 +358,9 @@ def candidate_countries(source: str, item: dict) -> list[str]:
     return sorted(codes)
 
 
-def save_events(conn: sqlite3.Connection, source: str, rows: list[dict]) -> None:
+def save_events(conn: sqlite3.Connection, source: str, rows: list[dict]) -> list[str]:
     observed = stamp(utc_now())
+    new_ids = []
     with conn:
         for item in rows:
             event_id = item["uuid" if source == "anomalies" else "id"]
@@ -363,6 +369,8 @@ def save_events(conn: sqlite3.Connection, source: str, rows: list[dict]) -> None
             previous = conn.execute(
                 "SELECT payload_hash FROM events WHERE source=? AND event_id=?", (source, event_id)
             ).fetchone()
+            if previous is None:
+                new_ids.append(event_id)
             conn.execute("""
                 INSERT INTO events(source,event_id,start_at,end_at,status,event_type,country_codes,
                     linked_outage_id,payload_hash,raw_json,first_seen_at,last_seen_at)
@@ -381,6 +389,25 @@ def save_events(conn: sqlite3.Connection, source: str, rows: list[dict]) -> None
                     "INSERT INTO event_revisions(source,event_id,observed_at,payload_hash,raw_json) "
                     "VALUES (?,?,?,?,?)", (source, event_id, observed, digest, raw)
                 )
+    return new_ids
+
+
+def record_anomaly_alerts(conn: sqlite3.Connection, event_ids: list[str]) -> list[int]:
+    """Alert on newly observed traffic anomalies without replaying old history."""
+    observed = stamp(utc_now())
+    created = []
+    with conn:
+        state = conn.execute("SELECT initialized FROM anomaly_alert_state WHERE id=1").fetchone()
+        if not state or not state[0]:
+            conn.execute("UPDATE anomaly_alert_state SET initialized=1 WHERE id=1")
+            return []
+        for event_id in sorted(set(event_ids)):
+            cursor = conn.execute("""INSERT OR IGNORE INTO alert_notifications
+                (source,event_key,level,created_at) VALUES ('anomaly',?,1,?)""",
+                (event_id, observed))
+            if cursor.rowcount:
+                created.append(cursor.lastrowid)
+    return created
 
 
 def backfill_events(client: RadarClient, start: datetime, end: datetime) -> dict:
@@ -468,21 +495,23 @@ def pending_notifications(conn: sqlite3.Connection) -> list[dict]:
 
 def acknowledge_alerts(conn: sqlite3.Connection, source: str = "outage",
                        through_id: int | None = None) -> int:
-    if source not in ("outage", "os", "region"):
+    if source not in ("outage", "os", "region", "country", "continent", "anomaly", "signal"):
         raise ValueError("Fonte de alerta invalida")
     with conn:
         observed = stamp(utc_now())
         through_id = through_id if through_id is not None else 2**63 - 1
         if not 0 <= through_id <= 2**63 - 1:
             raise ValueError("Limite de notificacao invalido")
-        if source == "outage":
+        sources = ("country", "continent", "anomaly") if source == "signal" else (source,)
+        if "outage" in sources:
             conn.execute("""UPDATE outage_alerts SET acknowledged_at=?
                 WHERE alerted_at IS NOT NULL AND acknowledged_at IS NULL AND outage_id IN (
                     SELECT event_key FROM alert_notifications WHERE source='outage'
                     AND acknowledged_at IS NULL AND notification_id<=?)""", (observed, through_id))
-        cursor = conn.execute("""UPDATE alert_notifications SET acknowledged_at=?
-            WHERE source=? AND acknowledged_at IS NULL AND notification_id<=?""",
-            (observed, source, through_id))
+        placeholders = ",".join("?" for _ in sources)
+        cursor = conn.execute(f"""UPDATE alert_notifications SET acknowledged_at=?
+            WHERE source IN ({placeholders}) AND acknowledged_at IS NULL AND notification_id<=?""",
+            (observed, *sources, through_id))
     return cursor.rowcount
 
 
@@ -723,7 +752,10 @@ def run_cycle(conn: sqlite3.Connection, token: str, args, sound: AlertSound | No
         logging.warning("Monitoramento OS indisponivel: %s", exc)
     try:
         anomalies = event_pages(client, "anomalies", start, started)
-        save_events(conn, "anomalies", anomalies)
+        new_anomalies = save_events(conn, "anomalies", anomalies)
+        anomaly_ids = record_anomaly_alerts(conn, new_anomalies)
+        if anomaly_ids and sound:
+            sound.notify(anomaly_ids)
     except (RadarError, ValueError, sqlite3.Error) as exc:
         errors.append("Anomalias: " + str(exc))
         logging.warning("Anomalias indisponiveis: %s", exc)
@@ -731,6 +763,9 @@ def run_cycle(conn: sqlite3.Connection, token: str, args, sound: AlertSound | No
         for code, _, _ in continental_monitor.CONTINENTS:
             try:
                 continental_monitor.collect_series(client, source, code, started)
+                continent_ids = continental_monitor.record_alert(conn, source, code, started)
+                if continent_ids and sound:
+                    sound.notify(continent_ids)
             except (RadarError, ValueError, sqlite3.Error) as exc:
                 continental_monitor.record_error(conn, source, code, started, exc)
                 errors.append(f"{source} {code}: {exc}")
@@ -755,7 +790,9 @@ def run_cycle(conn: sqlite3.Connection, token: str, args, sound: AlertSound | No
                     "alerts": {"pending": 0}}
     # The country panel has its own coverage and must not invalidate existing monitors.
     try:
-        country_monitor.collect(client, started, reference, RadarError)
+        country_ids = country_monitor.collect(client, started, reference, RadarError)
+        if country_ids and sound:
+            sound.notify(country_ids)
     except (RadarError, ValueError, sqlite3.Error) as exc:
         country_monitor.record_error(conn, started, exc)
         logging.warning("Países indisponíveis: %s", exc)
@@ -812,16 +849,20 @@ def dashboard_status(conn: sqlite3.Connection, interval: int, tz_name: str) -> d
     ).fetchall())
     alerts = alert_counts(conn)
     alerts["pending_items"] = pending_alerts(conn)
+    signal_alerts = conn.execute("""SELECT COUNT(*) FROM alert_notifications
+        WHERE source IN ('country','continent','anomaly') AND acknowledged_at IS NULL""").fetchone()[0]
     operating_systems = os_monitor.status(conn, utc_now(), interval)
     if row is None:
         return {"last_run": None, "totals": totals, "interval_seconds": interval,
-                "timezone": tz_name, "alerts": alerts, "os": operating_systems}
+                "timezone": tz_name, "alerts": alerts, "signal_alerts_pending": signal_alerts,
+                "os": operating_systems}
     return {"last_run": {
         "calculated_at": row["calculated_at"], "reference_at": row["reference_at"],
         "state": row["state"],
         "components": json.loads(row["components_json"]),
         "coverage": json.loads(row["coverage_json"]),
-    }, "totals": totals, "alerts": alerts, "os": operating_systems,
+    }, "totals": totals, "alerts": alerts, "signal_alerts_pending": signal_alerts,
+        "os": operating_systems,
         "interval_seconds": interval, "timezone": tz_name,
         "server_time": stamp(utc_now())}
 
@@ -975,7 +1016,8 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
             if self.path in ("/api/adm/notifications", "/api/adm/notifications/test"):
                 return self._admin_post()
             if self.path not in ("/api/alerts/acknowledge", "/api/alerts/os/acknowledge",
-                                 "/api/alerts/region/acknowledge", "/api/alerts/simulate"):
+                                 "/api/alerts/region/acknowledge", "/api/alerts/signal/acknowledge",
+                                 "/api/alerts/simulate"):
                 return self._error(404, "Nao encontrado")
             if self.headers.get("X-Requested-With") != "internet-radar":
                 return self._error(403, "Requisicao nao autorizada")
@@ -996,7 +1038,8 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                         payload = {"id": item["id"], "alerts": alert_counts(conn)}
                     else:
                         source = ("os" if self.path == "/api/alerts/os/acknowledge" else
-                                  "region" if self.path == "/api/alerts/region/acknowledge" else "outage")
+                                  "region" if self.path == "/api/alerts/region/acknowledge" else
+                                  "signal" if self.path == "/api/alerts/signal/acknowledge" else "outage")
                         through = self.headers.get("X-Alert-Through")
                         acknowledged = acknowledge_alerts(conn, source,
                             int(through) if through is not None else None)

@@ -273,6 +273,8 @@
   </style>
   <style>
     .notification-settings { padding: 14px 18px; margin: 14px 0 22px; }
+    .signal-alerts { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 10px 14px; }
+    @media (max-width: 600px) { .signal-alerts { align-items: flex-start; flex-direction: column; } }
     .notification-settings summary { cursor: pointer; font-weight: 600; }
     .notification-settings p { color: #a8bdca; font-size: .88rem; }
     .notification-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
@@ -375,6 +377,7 @@
           <p id="os-details-note" role="status"></p><button id="os-details-refresh" type="button">Atualizar</button><div id="os-pending-items"></div><button id="os-details-more" type="button" hidden>Carregar mais</button>
         </dialog></details></div>
     </div>
+    <div class="panel signal-alerts" role="status"><span><b id="signal-alerts-pending">0</b> alertas pendentes de países, continentes e anomalias de tráfego</span><button id="signal-alerts-ack" type="button" disabled>Reconhecer esses alertas</button></div>
     <details class="os-audit"><summary>Referência e critérios dos alertas</summary>
       <p>Atividade relativa à mediana: escala de 0 a 100 pontos, não porcentagem de usuários ou de requisições. 50 = tráfego igual à mediana; abaixo de 50 = menos requisições; acima de 50 = mais requisições. Pontos = 100 × atual ÷ (atual + mediana). Zero exige tráfego realmente zerado; 100 é o limite teórico da escala. Dados indisponíveis aparecem como “—”.</p>
       <p>Cores do arco: primeiro segmento (0–10) vermelho; segundo e terceiro (10–30) laranja; quarto e quinto, até o limite fracionado do verde, amarelo. O início do verde mantém a referência do pico histórico de queda de cada sistema. As faixas do arco são visuais; os estados e avisos sonoros mantêm os limites dos alertas abaixo.</p>
@@ -691,6 +694,11 @@
     $('alerts-total').textContent=available?alerts.total:'—';
     return available;
   }
+  function renderSignalAlerts(count) {
+    const pending=Number.isInteger(count)?count:0;
+    $('signal-alerts-pending').textContent=String(pending);
+    $('signal-alerts-ack').disabled=pending===0;
+  }
   const numberText = value => Number(value).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
   function osGaugeScore(current, baseline) {
     if (!Number.isFinite(current) || current<0 || !Number.isFinite(baseline) || baseline<=0) return null;
@@ -842,6 +850,7 @@
       $('error').style.display='none';
       timezone=status.timezone || timezone;
       const alertsAvailable=renderAlerts(status.alerts);
+      renderSignalAlerts(status.signal_alerts_pending);
       renderOS(status.os);
       renderHealth(status);
       const run=status.last_run;
@@ -890,12 +899,20 @@
   async function refreshAlerts() {
     try {
       const response=await fetch('/api/status',{cache:'no-store'});
-      if (response.ok) { const status=await response.json(); renderAlerts(status.alerts); renderOS(status.os); renderHealth(status); }
+      if (response.ok) { const status=await response.json(); renderAlerts(status.alerts); renderSignalAlerts(status.signal_alerts_pending); renderOS(status.os); renderHealth(status); }
     } catch (_) {
       // A atualização completa exibirá a falha de conexão no painel.
     }
   }
   document.querySelectorAll('.os-card').forEach(card=>renderOSGauge(card));
+  $('signal-alerts-ack').addEventListener('click', async () => {
+    const button=$('signal-alerts-ack'); button.disabled=true;
+    try {
+      const response=await fetch('/api/alerts/signal/acknowledge',{method:'POST',headers:{'X-Requested-With':'internet-radar'}});
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      await refreshAlerts();
+    } catch (_) { button.disabled=false; }
+  });
   document.querySelectorAll('[data-days]').forEach(button=>button.addEventListener('click',()=>{
     days=Number(button.dataset.days);
     clearTimelineDrag(); timelineView=null; timelineHistory=null;

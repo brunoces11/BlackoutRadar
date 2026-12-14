@@ -48,6 +48,12 @@ def initialize(conn):
         score REAL NOT NULL, delta_pct REAL NOT NULL,
         PRIMARY KEY(source,continent,hour)
     )""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS continental_alert_episodes (
+        episode_id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL,
+        continent TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT,
+        level INTEGER NOT NULL, delta_pct REAL NOT NULL,
+        UNIQUE(source,continent,started_at)
+    )""")
 
 
 def parameters(source, continent, end):
@@ -167,6 +173,55 @@ def collect_series(client, source, continent, now):
             (source, continent, stamp(now), stamp(now), stamp(end), stamp(updated),
              points[-1][0], json.dumps(params), json.dumps(result, separators=(",", ":")),
              json.dumps(points, separators=(",", ":"))))
+
+
+def record_alert(conn, source, continent, now):
+    """Alert on historically unusual continental drops, once per episode/level."""
+    current = conn.execute("""SELECT hour,delta_pct FROM continental_history
+        WHERE source=? AND continent=? ORDER BY hour DESC LIMIT 1""",
+        (source, continent)).fetchone()
+    if not current:
+        return []
+    history = conn.execute("""SELECT delta_pct FROM continental_history
+        WHERE source=? AND continent=? AND hour<? AND hour>=?
+        ORDER BY hour""", (source, continent, current["hour"],
+        stamp(date(current["hour"]) - 91 * DAY))).fetchall()
+    drops = sorted(max(0.0, -row["delta_pct"]) for row in history)
+    if len(drops) < 600:
+        return []
+    relevant = max(5.0, drops[math.ceil(.99 * len(drops)) - 1])
+    critical = min(100.0, relevant * 1.2)
+    drop = max(0.0, -current["delta_pct"])
+    level = (2 if drop >= critical and drop > 0 else
+             1 if drop > relevant else 0)
+    created = []
+    with conn:
+        active = conn.execute("""SELECT * FROM continental_alert_episodes
+            WHERE source=? AND continent=? AND ended_at IS NULL""",
+            (source, continent)).fetchone()
+        if not level:
+            if active:
+                conn.execute("UPDATE continental_alert_episodes SET ended_at=? WHERE episode_id=?",
+                             (stamp(now), active["episode_id"]))
+        elif active and level <= active["level"]:
+            conn.execute("UPDATE continental_alert_episodes SET delta_pct=? WHERE episode_id=?",
+                         (current["delta_pct"], active["episode_id"]))
+            return []
+        else:
+            if active:
+                episode_id = active["episode_id"]
+                conn.execute("UPDATE continental_alert_episodes SET level=?,delta_pct=? WHERE episode_id=?",
+                             (level, current["delta_pct"], episode_id))
+            else:
+                episode_id = conn.execute("""INSERT INTO continental_alert_episodes
+                    (source,continent,started_at,level,delta_pct) VALUES (?,?,?,?,?)""",
+                    (source, continent, current["hour"], level, current["delta_pct"])).lastrowid
+            notification_id = conn.execute("""INSERT OR IGNORE INTO alert_notifications
+                (source,event_key,level,created_at) VALUES ('continent',?,?,?)""",
+                (str(episode_id), level, stamp(now))).lastrowid
+            if notification_id:
+                created.append(notification_id)
+    return created
 
 
 def backfill_series(client, source, continent, now):
