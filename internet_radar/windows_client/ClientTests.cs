@@ -75,10 +75,12 @@ namespace BlackoutRadar
                 string directory = Path.Combine(Path.GetTempPath(), "radar-client-tests-" + Guid.NewGuid().ToString("N"));
                 string path = Path.Combine(directory, "state.json");
                 model.State.Language = "en";
+                string generation = model.State.Generation;
                 StateFile.Save(path, model.State);
                 ClientModel restored = new ClientModel(StateFile.Load(path));
                 Check(restored.State.Cursor == 6 && restored.Due(0).Single().notification_id == 6, "Restart preserves unread and cursor");
                 Check(restored.State.Language == "en", "Language persists");
+                Check(restored.State.Generation == generation, "Notification generation persists across restarts");
                 restored.State.Enabled = false; StateFile.Save(path, restored.State);
                 Check(!StateFile.Load(path).Enabled, "Settings persist");
                 File.WriteAllText(path, "broken");
@@ -86,6 +88,7 @@ namespace BlackoutRadar
                 Feed reset = Page(1, 1, Item(1, "outage", 1)); reset.bootstrap = true; reset.reset = true;
                 restored.Apply(reset);
                 Check(restored.State.Cursor == 1, "Database restore resets cursor safely");
+                Check(restored.State.Generation != generation, "Reset invalidates older notification actions");
                 foreach (string sound in new string[] { "apito_03_grave.wav", "apito_09_harmonico.wav", "apito_04_subida.wav" })
                 using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(sound))
                 using (BinaryReader reader = new BinaryReader(stream))

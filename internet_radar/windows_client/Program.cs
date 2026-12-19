@@ -14,6 +14,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using Microsoft.Toolkit.Uwp.Notifications;
 
 namespace BlackoutRadar
 {
@@ -45,8 +46,9 @@ namespace BlackoutRadar
         public bool Enabled { get; set; }
         public bool StartMinimized { get; set; }
         public string Language { get; set; }
+        public string Generation { get; set; }
         public List<Notice> Notices { get; set; }
-        public ClientState() { Enabled = true; StartMinimized = true; Notices = new List<Notice>(); }
+        public ClientState() { Enabled = true; StartMinimized = true; Notices = new List<Notice>(); Generation = Guid.NewGuid().ToString("N"); }
     }
     public class ClientModel
     {
@@ -79,7 +81,7 @@ namespace BlackoutRadar
             if (!feed.bootstrap && feed.cursor != (feed.items.Count == 0 ? State.Cursor : previous))
                 throw new InvalidDataException("Cursor incompleto.");
             bool changed = !State.Initialized || feed.cursor != State.Cursor || feed.reset;
-            if (feed.reset) { foreach (Notice notice in State.Notices) notice.Read = true; lastPlayed.Clear(); }
+            if (feed.reset) { foreach (Notice notice in State.Notices) notice.Read = true; lastPlayed.Clear(); State.Generation = Guid.NewGuid().ToString("N"); }
             foreach (Notice notice in feed.items)
             {
                 if (State.Notices.Any(n => n.notification_id == notice.notification_id)) continue;
@@ -264,6 +266,8 @@ namespace BlackoutRadar
         public const string CloudflareUrl = "https://radar.cloudflare.com/";
         readonly LinkLabel footer = new LinkLabel { Dock = DockStyle.Bottom, Height = 25, TextAlign = ContentAlignment.MiddleCenter };
         readonly ToolTip languageTips = new ToolTip();
+        TaskbarAlert taskbarAlert;
+        long playingId;
         string statusKey = "connecting";
         DateTime lastConnected;
         string Lang { get { return model.State.Language; } }
@@ -276,6 +280,7 @@ namespace BlackoutRadar
             else if (statusKey == "save") status.Text = T("Não foi possível salvar as preferências e a leitura dos alertas.", "Could not save settings and alert read status.");
             else if (statusKey == "startup") status.Text = T("Não foi possível alterar o início com Windows.", "Could not change Windows startup setting.");
             else if (statusKey == "sound") status.Text = T("Falha ao reproduzir som. Confira o dispositivo de áudio do Windows.", "Could not play sound. Check the Windows audio device.");
+            else if (statusKey == "notification") status.Text = T("Falha na notificação interativa; aviso simples ativado.", "Interactive notification failed; using a basic notification.");
             else status.Text = T("Conectando à VPS…", "Connecting to server…");
         }
         void ChangeLanguage(string language)
@@ -302,6 +307,7 @@ namespace BlackoutRadar
             footer.Text = T("Idealizado e desenvolvido por Bruno Cesar @CriativaAI.site", "Designed and developed by Bruno Cesar @CriativaAI.site");
             footer.LinkArea = new LinkArea(footer.Text.IndexOf("CriativaAI.site", StringComparison.Ordinal), "CriativaAI.site".Length);
             UpdateStatus(); RefreshRows();
+            if (taskbarAlert != null) taskbarAlert.SetLanguage(Lang);
         }
         static Image Flag(string name)
         {
@@ -362,7 +368,7 @@ namespace BlackoutRadar
             FormClosing += delegate(object sender, FormClosingEventArgs args) {
                 if (!exiting && args.CloseReason == CloseReason.UserClosing) { args.Cancel = true; Hide(); }
             };
-            FormClosed += delegate { stopped.Set(); StopSound(); if (tray != null) tray.Dispose(); };
+            FormClosed += delegate { stopped.Set(); StopSound(); if (taskbarAlert != null) taskbarAlert.Dispose(); if (tray != null) tray.Dispose(); };
             // Create the handle before worker callbacks, even when the form stays hidden.
             IntPtr handle = Handle;
             tray = new Tray(handle);
@@ -417,9 +423,74 @@ namespace BlackoutRadar
             {
                 ids = all ? model.State.Notices.Select(n => n.notification_id).ToList() :
                     list.SelectedItems.Cast<ListViewItem>().Select(i => (long)i.Tag).ToList();
-                model.Read(ids); Save();
             }
-            StopSound(); RefreshRows();
+            MarkIds(ids, null);
+        }
+        void MarkIds(List<long> ids, string generation)
+        {
+            lock (gate)
+            {
+                if (generation != null && generation != model.State.Generation) return;
+                List<Notice> changed = model.State.Notices.Where(n => !n.Read && ids.Contains(n.notification_id)).ToList();
+                model.Read(ids);
+                try { StateFile.Save(statePath, model.State); }
+                catch (Exception) { foreach (Notice n in changed) n.Read = false; SetStatus("save"); return; }
+                if (ids.Contains(playingId)) StopSound();
+            }
+            foreach (long id in ids) { try { ToastNotificationManagerCompat.History.Remove(id.ToString(CultureInfo.InvariantCulture)); } catch (Exception) { } }
+            RefreshRows();
+        }
+        void TaskbarAction(int id)
+        {
+            if (id == 1) Process.Start(new ProcessStartInfo(Transport.Site) { UseShellExecute = true });
+            else if (id == 2) Process.Start(new ProcessStartInfo(CloudflareUrl) { UseShellExecute = true });
+            else if (id == 3) MarkRead(true);
+            else if (id == 4) ShowRadar();
+        }
+        void UpdateTaskbar()
+        {
+            bool pending;
+            lock (gate) pending = model.State.Enabled && model.State.Notices.Any(n => !n.Read);
+            if (pending && taskbarAlert == null)
+            {
+                taskbarAlert = new TaskbarAlert(Icon, Lang, TaskbarAction);
+                taskbarAlert.FormClosed += delegate(object sender, FormClosedEventArgs e) { if (Object.ReferenceEquals(taskbarAlert, sender)) taskbarAlert = null; };
+                taskbarAlert.ShowAlert();
+            }
+            else if (!pending && taskbarAlert != null) { taskbarAlert.Dispose(); taskbarAlert = null; }
+        }
+        public void NotificationAction(string raw)
+        {
+            UI(delegate {
+                try {
+                    ToastArguments args = ToastArguments.Parse(raw);
+                    string action, generation, rawId;
+                    if (!args.TryGetValue("action", out action)) return;
+                    if (action == "dashboard") { TaskbarAction(1); return; }
+                    if (!args.TryGetValue("generation", out generation) || generation != model.State.Generation) return;
+                    if (action == "all") {
+                        List<long> ids;
+                        lock (gate) ids = model.State.Notices.Where(n => !n.Read).Select(n => n.notification_id).ToList();
+                        MarkIds(ids, generation); return;
+                    }
+                    long id;
+                    if (action == "read" && args.TryGetValue("id", out rawId) && long.TryParse(rawId, out id) && id > 0) MarkIds(new List<long> { id }, generation);
+                } catch (Exception) { }
+            });
+        }
+        void Notify(Notice notice)
+        {
+            string generation;
+            lock (gate) { if (notice.Read || !model.State.Enabled) return; generation = model.State.Generation; }
+            string id = notice.notification_id.ToString(CultureInfo.InvariantCulture);
+            try {
+                new ToastContentBuilder().AddText(Language.Title(Lang, notice)).AddText(Language.Body(Lang, notice))
+                    .AddAudio(new ToastAudio { Silent = true })
+                    .AddButton(new ToastButton().SetContent(T("Marcar como lida", "Mark as Read")).AddArgument("action", "read").AddArgument("id", id).AddArgument("generation", generation))
+                    .AddButton(new ToastButton().SetContent(T("Marcar todas como lidas", "Mark All as Read")).AddArgument("action", "all").AddArgument("generation", generation))
+                    .AddButton(new ToastButton().SetContent(T("Abrir painel", "Open Dashboard")).AddArgument("action", "dashboard"))
+                    .Show(toast => { toast.Tag = id; });
+            } catch (Exception) { SetStatus("notification"); tray.Notify(Language.Title(Lang, notice), Language.Body(Lang, notice)); }
         }
         void RefreshRows()
         {
@@ -435,7 +506,7 @@ namespace BlackoutRadar
                     item.ForeColor = notice.Read ? Color.DimGray : Color.DarkRed;
                     list.Items.Add(item); item.Selected = selected.Contains(notice.notification_id);
                 }
-            list.EndUpdate(); rebuilding = false; ShowDetails();
+            list.EndUpdate(); rebuilding = false; ShowDetails(); UpdateTaskbar();
         }
         void ShowDetails()
         {
@@ -485,20 +556,20 @@ namespace BlackoutRadar
                     if (stopped.WaitOne(0)) break;
                     lock (gate) if (notice.Read || !model.State.Enabled) continue;
                     if (announced.Add(notice.notification_id))
-                        UI(delegate { if (!notice.Read && enabled.Checked) tray.Notify(Language.Title(Lang, notice), Language.Body(Lang, notice)); });
+                        UI(delegate { Notify(notice); });
                     try
                     {
                         using (Stream sound = Assembly.GetExecutingAssembly().GetManifestResourceStream(ClientModel.Sound(notice)))
                         using (SoundPlayer audio = new SoundPlayer(sound))
                         {
-                            player = audio; audio.Load();
+                            player = audio; playingId = notice.notification_id; audio.Load();
                             lock (gate) { if (notice.Read || !model.State.Enabled) continue; }
                             audio.PlaySync();
                         }
                         lock (gate) model.Played(notice.notification_id, clock.Elapsed.TotalSeconds);
                     }
                     catch (Exception) { lock (gate) model.Played(notice.notification_id, clock.Elapsed.TotalSeconds); UI(delegate { SetStatus("sound"); }); }
-                    finally { player = null; }
+                    finally { player = null; playingId = 0; }
                     if (stopped.WaitOne(500)) break;
                 }
                 stopped.WaitOne(500);
@@ -510,6 +581,20 @@ namespace BlackoutRadar
     {
         [STAThread]
         public static void Main(string[] args)
+        {
+            AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs e) {
+                string name = new AssemblyName(e.Name).Name;
+                if (name != "Microsoft.Toolkit.Uwp.Notifications" && name != "System.ValueTuple") return null;
+                using (Stream resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(name + ".dll"))
+                {
+                    if (resource == null) return null;
+                    using (MemoryStream buffer = new MemoryStream()) { resource.CopyTo(buffer); return Assembly.Load(buffer.ToArray()); }
+                }
+            };
+            Run(args);
+        }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void Run(string[] args)
         {
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
@@ -526,6 +611,7 @@ namespace BlackoutRadar
                 {
                     using (RadarForm form = new RadarForm(statePath, show))
                     {
+                        if (!smoke) ToastNotificationManagerCompat.OnActivated += delegate(ToastNotificationActivatedEventArgsCompat e) { form.NotificationAction(e.Argument); };
                         if (smoke)
                         {
                             System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 15000 };
