@@ -368,6 +368,7 @@ namespace BlackoutRadar
             FormClosing += delegate(object sender, FormClosingEventArgs args) {
                 if (!exiting && args.CloseReason == CloseReason.UserClosing) { args.Cancel = true; Hide(); }
             };
+            VisibleChanged += delegate { UpdateTaskbar(); };
             FormClosed += delegate { stopped.Set(); StopSound(); if (taskbarAlert != null) taskbarAlert.Dispose(); if (tray != null) tray.Dispose(); };
             // Create the handle before worker callbacks, even when the form stays hidden.
             IntPtr handle = Handle;
@@ -384,6 +385,7 @@ namespace BlackoutRadar
         protected override void WndProc(ref Message message)
         {
             if (message.Msg == taskbarCreated && tray != null) tray.Add();
+            if (taskbarAlert != null) taskbarAlert.HandleHostMessage(ref message);
             if (message.Msg == Tray.Callback)
             {
                 int kind = message.LParam.ToInt32();
@@ -455,9 +457,8 @@ namespace BlackoutRadar
             {
                 taskbarAlert = new TaskbarAlert(Icon, Lang, TaskbarAction);
                 taskbarAlert.FormClosed += delegate(object sender, FormClosedEventArgs e) { if (Object.ReferenceEquals(taskbarAlert, sender)) taskbarAlert = null; };
-                taskbarAlert.ShowAlert();
             }
-            else if (!pending && taskbarAlert != null) { taskbarAlert.Dispose(); taskbarAlert = null; }
+            if (taskbarAlert != null) taskbarAlert.SetState(pending, Visible, Handle);
         }
         public void NotificationAction(string raw)
         {

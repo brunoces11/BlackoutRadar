@@ -14,6 +14,8 @@ namespace BlackoutRadar
         readonly Action<int> action;
         ITaskbarList3 taskbar;
         string language;
+        IntPtr hostWindow;
+        bool hostReady, hostButtonsAdded, pending, hostVisible;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         struct ButtonInfo
@@ -50,32 +52,90 @@ namespace BlackoutRadar
             get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000000; return p; }
         }
         public void ShowAlert() { Show(); ShowWindow(Handle, 7); }
-        ButtonInfo[] Buttons()
+        ButtonInfo[] Buttons(bool hidden)
         {
             bool en = language == "en";
+            uint flags = hidden ? 8u : 0u; // THBF_HIDDEN
             return new[] {
-                new ButtonInfo { mask = 0x2 | 0x4 | 0x8, id = 1, icon = SystemIcons.Application.Handle, tip = en ? "Open Dashboard" : "Abrir painel" },
-                new ButtonInfo { mask = 0x2 | 0x4 | 0x8, id = 2, icon = SystemIcons.Information.Handle, tip = en ? "Open Cloudflare Radar" : "Abrir Cloudflare Radar" },
-                new ButtonInfo { mask = 0x2 | 0x4 | 0x8, id = 3, icon = SystemIcons.Shield.Handle, tip = en ? "Mark All as Read" : "Marcar todas como lidas" }
+                new ButtonInfo { mask = 0x2 | 0x4 | 0x8, id = 1, icon = SystemIcons.Application.Handle, tip = en ? "Open Dashboard" : "Abrir painel", flags = flags },
+                new ButtonInfo { mask = 0x2 | 0x4 | 0x8, id = 2, icon = SystemIcons.Information.Handle, tip = en ? "Open Cloudflare Radar" : "Abrir Cloudflare Radar", flags = flags },
+                new ButtonInfo { mask = 0x2 | 0x4 | 0x8, id = 3, icon = SystemIcons.Shield.Handle, tip = en ? "Mark All as Read" : "Marcar todas como lidas", flags = flags }
             };
         }
         public void SetLanguage(string value)
         {
             language = value;
-            if (taskbar != null) { try { taskbar.ThumbBarUpdateButtons(Handle, 3, Buttons()); } catch (COMException) { } }
+            UpdateButtons();
+        }
+        public void SetState(bool hasPending, bool mainWindowVisible, IntPtr mainHandle)
+        {
+            pending = hasPending; hostVisible = mainWindowVisible;
+            if (hostWindow != mainHandle) { hostWindow = mainHandle; hostReady = false; hostButtonsAdded = false; }
+            if (taskbar != null)
+            {
+                if (hostReady) AddOrUpdateHostButtons();
+                UpdateButtons();
+            }
+            if (pending && !hostVisible) ShowAlert();
+            else if (Visible) Hide();
+        }
+        void UpdateButtons()
+        {
+            if (taskbar == null) return;
+            try
+            {
+                if (hostReady) AddOrUpdateHostButtons();
+                taskbar.ThumbBarUpdateButtons(Handle, 3, Buttons(!pending || hostVisible));
+            }
+            catch (COMException) { }
+        }
+        void AddOrUpdateHostButtons()
+        {
+            if (hostWindow == IntPtr.Zero || !hostReady) return;
+            if (!hostButtonsAdded)
+            {
+                taskbar.ThumbBarAddButtons(hostWindow, 3, Buttons(!pending || !hostVisible));
+                hostButtonsAdded = true;
+            }
+            else taskbar.ThumbBarUpdateButtons(hostWindow, 3, Buttons(!pending || !hostVisible));
+        }
+        public void HandleHostMessage(ref Message message)
+        {
+            if (message.Msg == Ready && message.HWnd == hostWindow)
+            {
+                hostReady = true;
+                try
+                {
+                    if (taskbar == null) { taskbar = (ITaskbarList3)new TaskbarCom(); taskbar.HrInit(); }
+                    hostButtonsAdded = false;
+                    AddOrUpdateHostButtons();
+                }
+                catch (COMException) { hostButtonsAdded = false; }
+            }
+            if (message.Msg == 0x111 && message.HWnd == hostWindow && ((message.WParam.ToInt64() >> 16) & 0xffff) == 0x1800)
+            {
+                int id = (int)(message.WParam.ToInt64() & 0xffff);
+                if (id >= 1 && id <= 3 && pending && hostVisible) action(id);
+            }
         }
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == Ready)
             {
-                try { if (taskbar != null) Marshal.ReleaseComObject(taskbar); taskbar = (ITaskbarList3)new TaskbarCom(); taskbar.HrInit(); taskbar.ThumbBarAddButtons(Handle, 3, Buttons()); }
+                try
+                {
+                    if (taskbar != null) Marshal.ReleaseComObject(taskbar);
+                    taskbar = (ITaskbarList3)new TaskbarCom(); taskbar.HrInit();
+                    taskbar.ThumbBarAddButtons(Handle, 3, Buttons(!pending || hostVisible));
+                    if (hostReady) { hostButtonsAdded = false; AddOrUpdateHostButtons(); }
+                }
                 catch (COMException) { taskbar = null; }
             }
             if (m.Msg == 0x112 && (m.WParam.ToInt64() & 0xfff0) == 0xf120) { action(4); return; }
             if (m.Msg == 0x111 && ((m.WParam.ToInt64() >> 16) & 0xffff) == 0x1800)
             {
                 int id = (int)(m.WParam.ToInt64() & 0xffff);
-                if (id >= 1 && id <= 3) action(id);
+                if (id >= 1 && id <= 3 && pending && !hostVisible) action(id);
             }
             base.WndProc(ref m);
         }
