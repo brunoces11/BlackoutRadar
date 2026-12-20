@@ -385,7 +385,6 @@ namespace BlackoutRadar
         protected override void WndProc(ref Message message)
         {
             if (message.Msg == taskbarCreated && tray != null) tray.Add();
-            if (taskbarAlert != null) taskbarAlert.HandleHostMessage(ref message);
             if (message.Msg == Tray.Callback)
             {
                 int kind = message.LParam.ToInt32();

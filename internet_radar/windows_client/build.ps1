@@ -41,16 +41,20 @@ foreach ($package in $packages) {
         Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/$($package.Id)/$($package.Version)/$($package.Id).$($package.Version).nupkg" -OutFile $archive
     }
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $package.Hash) { throw "Pacote $($package.Name) com hash inválido." }
-    $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
-    try {
-        $entry = $zip.GetEntry('lib/net461/' + $package.Dll)
-        if ($null -eq $entry) { throw "DLL ausente no pacote $($package.Name)." }
-        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $buildRoot $package.Dll), $true)
-        $licenseName = if ($package.Name -eq 'notifications') { 'License.md' } else { 'LICENSE.TXT' }
-        $license = $zip.GetEntry($licenseName)
-        if ($null -eq $license) { throw "Licença ausente no pacote $($package.Name)." }
-        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($license, (Join-Path $buildRoot ($package.Name + '.license.txt')), $true)
-    } finally { $zip.Dispose() }
+    $dllPath = Join-Path $buildRoot $package.Dll
+    $licensePath = Join-Path $buildRoot ($package.Name + '.license.txt')
+    if (-not (Test-Path -LiteralPath $dllPath) -or -not (Test-Path -LiteralPath $licensePath)) {
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($archive)
+        try {
+            $entry = $zip.GetEntry('lib/net461/' + $package.Dll)
+            if ($null -eq $entry) { throw "DLL ausente no pacote $($package.Name)." }
+            if (-not (Test-Path -LiteralPath $dllPath)) { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dllPath) }
+            $licenseName = if ($package.Name -eq 'notifications') { 'License.md' } else { 'LICENSE.TXT' }
+            $license = $zip.GetEntry($licenseName)
+            if ($null -eq $license) { throw "Licença ausente no pacote $($package.Name)." }
+            if (-not (Test-Path -LiteralPath $licensePath)) { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($license, $licensePath) }
+        } finally { $zip.Dispose() }
+    }
 }
 $contracts = Join-Path $buildRoot 'sdkcontracts.nupkg'
 if (-not (Test-Path -LiteralPath $contracts)) { Invoke-WebRequest -Uri 'https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.contracts/10.0.19041.1/microsoft.windows.sdk.contracts.10.0.19041.1.nupkg' -OutFile $contracts }
@@ -60,7 +64,8 @@ try {
     foreach ($name in @('Windows.Foundation.FoundationContract.winmd', 'Windows.Foundation.UniversalApiContract.winmd')) {
         $entry = $zip.GetEntry('ref/netstandard2.0/' + $name)
         if ($null -eq $entry) { throw "Contrato Windows ausente: $name" }
-        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $buildRoot $name), $true)
+        $contractPath = Join-Path $buildRoot $name
+        if (-not (Test-Path -LiteralPath $contractPath)) { [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $contractPath) }
     }
 } finally { $zip.Dispose() }
 $resources = @("/resource:$(Join-Path $buildRoot 'radar.ico'),radar.ico")
@@ -71,15 +76,46 @@ $resources += "/resource:$(Join-Path $clientRoot 'flag-brazil.png'),flag-brazil.
 $resources += "/resource:$(Join-Path $buildRoot 'Microsoft.Toolkit.Uwp.Notifications.dll'),Microsoft.Toolkit.Uwp.Notifications.dll", "/resource:$(Join-Path $buildRoot 'System.ValueTuple.dll'),System.ValueTuple.dll"
 $resources += "/resource:$(Join-Path $buildRoot 'notifications.license.txt'),notifications.license.txt", "/resource:$(Join-Path $buildRoot 'valuetuple.license.txt'),valuetuple.license.txt"
 $references = @('/reference:System.dll','/reference:System.Core.dll','/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll','/reference:System.Web.Extensions.dll')
+$references += "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\WindowsBase.dll", "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationClient.dll", "/reference:$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\WPF\UIAutomationTypes.dll"
 $references += "/reference:$(Join-Path $buildRoot 'Windows.Foundation.FoundationContract.winmd')", "/reference:$(Join-Path $buildRoot 'Windows.Foundation.UniversalApiContract.winmd')", '/reference:System.Runtime.WindowsRuntime.dll', '/reference:System.Runtime.dll', "/reference:$(Join-Path $buildRoot 'Microsoft.Toolkit.Uwp.Notifications.dll')", "/reference:$(Join-Path $buildRoot 'System.ValueTuple.dll')"
 $sources = @((Join-Path $clientRoot 'Program.cs'), (Join-Path $clientRoot 'TaskbarAlert.cs'))
-$output = Join-Path $downloadRoot 'BlackoutRadar.exe'
-& $compiler /nologo /optimize+ /target:winexe /platform:anycpu "/win32icon:$(Join-Path $buildRoot 'radar.ico')" "/out:$output" @references @resources @sources
+$stagedOutput = Join-Path $buildRoot 'BlackoutRadar.staged.exe'
+& $compiler /nologo /optimize+ /target:winexe /platform:anycpu "/win32icon:$(Join-Path $buildRoot 'radar.ico')" "/out:$stagedOutput" @references @resources @sources
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar o cliente Windows.' }
 & $compiler /nologo /optimize+ /target:exe /platform:anycpu /main:BlackoutRadar.ClientTests "/out:$(Join-Path $buildRoot 'ClientTests.exe')" @references @resources @sources (Join-Path $clientRoot 'ClientTests.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar os testes do cliente.' }
-& (Join-Path $buildRoot 'ClientTests.exe')
-if ($LASTEXITCODE -ne 0) { throw 'Falha nos testes do cliente Windows.' }
-$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLowerInvariant()
-[System.IO.File]::WriteAllText("$output.sha256", "$hash  BlackoutRadar.exe`n", [System.Text.UTF8Encoding]::new($false))
-Write-Output "Cliente portátil compilado e validado: $output"
+$previousTemp = $env:TEMP
+$previousTmp = $env:TMP
+try {
+    $env:TEMP = $buildRoot
+    $env:TMP = $buildRoot
+    & (Join-Path $buildRoot 'ClientTests.exe')
+    $testExitCode = $LASTEXITCODE
+} finally {
+    $env:TEMP = $previousTemp
+    $env:TMP = $previousTmp
+}
+if ($testExitCode -ne 0) { throw 'Falha nos testes do cliente Windows.' }
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $stagedOutput).Hash.ToLowerInvariant()
+$existingVersion = Get-ChildItem -LiteralPath $downloadRoot -Filter 'BlackoutRadar-V*.exe' -File | Where-Object {
+    (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant() -eq $hash
+} | Select-Object -First 1
+if ($existingVersion) {
+    $versionedOutput = $existingVersion.FullName
+    $version = [int]([regex]::Match($existingVersion.BaseName, '^BlackoutRadar-V(\d+)$').Groups[1].Value)
+} else {
+    $version = 1
+    do {
+        $versionedOutput = Join-Path $downloadRoot "BlackoutRadar-V$version.exe"
+        $versionedHashPath = "$versionedOutput.sha256"
+        $version++
+    } while ((Test-Path -LiteralPath $versionedOutput) -or (Test-Path -LiteralPath $versionedHashPath))
+    $version--
+    $versionedOutput = Join-Path $downloadRoot "BlackoutRadar-V$version.exe"
+    Copy-Item -LiteralPath $stagedOutput -Destination $versionedOutput
+}
+$versionedHashPath = "$versionedOutput.sha256"
+[System.IO.File]::WriteAllText($versionedHashPath, "$hash  BlackoutRadar-V$version.exe`n", [System.Text.UTF8Encoding]::new($false))
+Write-Output "Cliente portátil validado e versionado: $versionedOutput"
+Write-Output "SHA-256: $versionedHashPath"
+Write-Output 'Arquivo canônico downloads/BlackoutRadar.exe preservado sem alterações.'

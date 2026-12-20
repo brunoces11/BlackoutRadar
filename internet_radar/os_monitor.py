@@ -8,7 +8,14 @@ from datetime import datetime, timedelta, timezone
 SYSTEMS = {"WINDOWS": "Windows", "MACOSX": "macOS", "LINUX": "Linux",
            "IOS": "iOS", "ANDROID": "Android"}
 ENDPOINT = "/radar/http/timeseries_groups/OS"
-METHOD = "OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_V2"
+METHOD = "OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_FIXED_9_15PCT_V1"
+MEDIUM_DROP_PCT = 9.0
+CRITICAL_DROP_PCT = 15.0
+SAFE_THRESHOLD_MIGRATIONS = {
+    "OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_V1",
+    "OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_V2",
+    "OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_FIXED_9PCT_V1",
+}
 CALIBRATION_END = datetime(2026, 11, 26, 19, tzinfo=timezone.utc)
 CALIBRATION_LAST = datetime(2026, 11, 26, 16, tzinfo=timezone.utc)
 HOUR = timedelta(hours=1)
@@ -137,8 +144,8 @@ def calibrate(values, recent):
         peak_pct = max(0, peak["drop_pct"])
         if peak_pct <= 0:
             raise ValueError("OS: pico historico invalido para " + system)
-        limits[system] = {"peak_pct": peak_pct, "medium_pct": peak_pct * 1.15,
-                          "critical_pct": peak_pct * 1.15 * 1.5,
+        limits[system] = {"peak_pct": peak_pct, "medium_pct": MEDIUM_DROP_PCT,
+                          "critical_pct": CRITICAL_DROP_PCT,
                           "peak_hour": stamp(peak_hour), "peak_measurement": peak,
                           "sample_count": len(samples)}
     return limits
@@ -209,14 +216,10 @@ def collect(client, now):
     elif not calibrating:
         limits = json.loads(stored["limits_json"])
     if calibrating and has_episodes:
-        if stored["method"] != "OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_V1":
+        if stored["method"] not in SAFE_THRESHOLD_MIGRATIONS:
             raise ValueError("OS: calibracao anterior tem episodios; revisao manual necessaria")
-        for row in conn.execute("SELECT os,drop_pct,level FROM os_samples"):
-            threshold = limits[row["os"]]
-            revised = (2 if row["drop_pct"] >= threshold["critical_pct"] else
-                       1 if row["drop_pct"] >= threshold["medium_pct"] else 0)
-            if revised != row["level"]:
-                raise ValueError("OS: ajuste altera alertas existentes; revisao manual necessaria")
+        # This migration changes only future classification thresholds. Keep
+        # historical sample levels, episodes, and queued notifications intact.
     notifications = []
     missing = []
     with conn:

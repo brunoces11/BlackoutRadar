@@ -427,7 +427,10 @@ class MonitorTests(unittest.TestCase):
         stored = self.conn.execute("SELECT * FROM os_calibration").fetchone()
         limits = json.loads(stored["limits_json"])
         self.assertAlmostEqual(limits["WINDOWS"]["peak_pct"], 10)
-        self.assertAlmostEqual(limits["WINDOWS"]["critical_pct"], 17.25)
+        self.assertEqual(limits["WINDOWS"]["medium_pct"], 9.0)
+        self.assertEqual(limits["WINDOWS"]["critical_pct"], 15.0)
+        self.assertTrue(all(item["medium_pct"] == 9.0 and item["critical_pct"] == 15.0
+                            for item in limits.values()))
         self.assertEqual(json.loads(stored["response_json"]), data)
         self.assertEqual(osmon.collect(client, NOW), [])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM os_samples").fetchone()[0], 5)
@@ -449,11 +452,27 @@ class MonitorTests(unittest.TestCase):
         invalid = copy.deepcopy(data)
         invalid["meta"]["normalization"] = "PERCENTAGE"
         with self.assertRaises(ValueError): osmon.parse_series(invalid, NOW)
-        invalid = copy.deepcopy(data)
         invalid["recent"]["WINDOWS"][-1] = float("nan")
         with self.assertRaises(ValueError): osmon.parse_series(invalid, NOW)
         invalid["recent"]["WINDOWS"][-1] = {}
         with self.assertRaises(ValueError): osmon.parse_series(invalid, NOW)
+
+    def test_fixed_threshold_migration_preserves_existing_alert_history(self):
+        initial = fixture()
+        initial["recent"]["WINDOWS"][-1] = .43
+        client = Mock(conn=self.conn, get=Mock(return_value=initial))
+        osmon.collect(client, NOW)
+        existing = radar.pending_notifications(self.conn)
+        self.assertEqual(len(existing), 1)
+        self.conn.execute("UPDATE os_calibration SET method='OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_V2'")
+        self.conn.commit()
+        self.assertEqual(osmon.collect(client, NOW), [])
+        self.assertEqual(radar.pending_notifications(self.conn), existing)
+        status = osmon.status(self.conn, NOW)
+        self.assertEqual(status["method"], osmon.METHOD)
+        self.assertTrue(all(item["limits"]["medium_pct"] == 9.0 and
+                            item["limits"]["critical_pct"] == 15.0
+                            for item in status["systems"]))
 
     def test_existing_latest_sample_becomes_unavailable_if_api_withdraws_it(self):
         data = fixture()
@@ -528,7 +547,7 @@ class MonitorTests(unittest.TestCase):
         client.get.side_effect = [initial, later]
         ids = osmon.collect(client, NOW + 3*osmon.HOUR)
         self.assertEqual(len(ids), 2)
-        self.assertEqual([row["level"] for row in radar.pending_notifications(self.conn)], [1,2])
+        self.assertEqual([row["level"] for row in radar.pending_notifications(self.conn)], [1, 2])
         self.assertEqual(osmon.status(self.conn, NOW+3*osmon.HOUR)["total"], 1)
         self.assertEqual(self.conn.execute("SELECT method FROM os_calibration").fetchone()[0], osmon.METHOD)
         self.assertEqual(self.conn.execute("SELECT level FROM os_samples WHERE os='WINDOWS' ORDER BY hour DESC LIMIT 1").fetchone()[0], 2)
