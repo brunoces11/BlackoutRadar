@@ -68,7 +68,7 @@ test('OS details show each trigger sample, control baseline, escalation and epis
       {notification_id: 3, level: 2, created_at: 'notice-3', sample: null}
     ]}, value => value || '—');
   const content = text(entry);
-  for (const value of ['iOS', 'Intermediário', 'Altíssimo', '12%', '19%', '88 / 100', '81 / 100',
+  for (const value of ['iOS', 'Atenção', 'Crítico', '12%', '19%', '88 / 100', '81 / 100',
     'control-1', 'quatro semanas anteriores', 'ended', 'ack', 'Não armazenada para este alerta']) assert.ok(content.includes(value), value);
 });
 

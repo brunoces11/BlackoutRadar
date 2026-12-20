@@ -153,6 +153,21 @@ test('OS collection status uses the selected language in healthy, waiting and er
   assert.equal(ids['os-health'].textContent, 'Coleta indisponível: HTTP 503');
 });
 
+test('OS card alert level follows current drop thresholds, independent of historical peak and stored level', () => {
+  const helperStart = script.indexOf('  function osAlertLevel(');
+  const helperEnd = script.indexOf('  function osGaugeZones(', helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart);
+  const context = vm.createContext({});
+  vm.runInContext(script.slice(helperStart, helperEnd), context);
+  const limits = {peak_pct: 5.72, medium_pct: 9, critical_pct: 15};
+  assert.equal(context.osAlertLevel(6.77, limits), 0);
+  assert.equal(context.osAlertLevel(9, limits), 1);
+  assert.equal(context.osAlertLevel(14.99, limits), 1);
+  assert.equal(context.osAlertLevel(15, limits), 2);
+  assert.equal(context.osAlertLevel(6.77, {medium_pct: 15, critical_pct: 9}), null);
+  assert.equal(context.osAlertLevel(6.77, {medium_pct: 9, critical_pct: 15}), 0);
+});
+
 test('source update label follows the selected language after refresh', async () => {
   const ids = {};
   const status = {timezone: 'UTC', last_run: {coverage: {source_last_updated_at: 'source-time'}}};

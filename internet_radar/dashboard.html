@@ -111,8 +111,6 @@
     .os-gauge .gauge-unit { fill: #91aabb; font-size: 10px; }
     .os-gauge .gauge-needle { fill: #e8eef6; stroke: #09111d; stroke-width: 2; stroke-linejoin: round; }
     .os-state { display: block; min-height: 20px; font-size: .74rem; color: #82d9cc; font-weight: 700; }
-    .os-card[data-caution="true"] { --gauge-accent: #ffe38d; border-color: #d8b34c; background: #292719; }
-    .os-card[data-caution="true"] .os-state { color: #ffe38d; }
     .os-card[data-level="1"] { --gauge-accent: #f4b16c; border-color: #d8944c; background: #302719; }
     .os-card[data-level="1"] .os-state, .os-card[data-level="1"] b { color: #f4b16c; }
     .os-card[data-level="2"] { --gauge-accent: #ff5252; border-color: #d4878c; background: #302027; }
@@ -382,7 +380,7 @@
       <p>Atividade relativa à mediana: escala de 0 a 100 pontos, não porcentagem de usuários ou de requisições. 50 = tráfego igual à mediana; abaixo de 50 = menos requisições; acima de 50 = mais requisições. Pontos = 100 × atual ÷ (atual + mediana). Zero exige tráfego realmente zerado; 100 é o limite teórico da escala. Dados indisponíveis aparecem como “—”.</p>
       <p>Cores do arco: primeiro segmento (0–10) vermelho; segundo e terceiro (10–30) laranja; quarto e quinto, até o limite fracionado do verde, amarelo. O início do verde mantém a referência do pico histórico de queda de cada sistema. As faixas do arco são visuais; os estados e avisos sonoros mantêm os limites dos alertas abaixo.</p>
       <p>Os dados são requisições web globais classificadas como humanas pela Cloudflare, normalizadas na mesma consulta. Não são contagens de usuários ou dispositivos. Os valores atuais e as medianas estão discriminados nos critérios abaixo.</p>
-      <p>Queda = (mediana − atual) ÷ mediana × 100. A mediana usa a mesma hora UTC e dia da semana das quatro semanas anteriores. Intermediário = pico histórico × 1,15; altíssimo = intermediário × 1,50. A última hora avaliada para calibrar os limites começa em 26/11/2026 às 16h UTC. Cada episódio pode ter dois avisos sonoros, mas conta uma vez no total.</p>
+      <p>Queda = (mediana − atual) ÷ mediana × 100. A mediana usa a mesma hora UTC e dia da semana das quatro semanas anteriores. Abaixo de 9%: Normal; de 9% a menos de 15%: Atenção; a partir de 15%: Crítico. O pico histórico é mostrado como referência visual do medidor e não dispara o estado Atenção. A última hora avaliada para calibrar os limites começa em 26/11/2026 às 16h UTC. Cada episódio pode ter dois avisos sonoros, mas conta uma vez no total.</p>
       <p id="os-calibration">Aguardando calibração.</p><div id="os-limits"></div>
     </details>
   </section>
@@ -704,6 +702,12 @@
     if (!Number.isFinite(current) || current<0 || !Number.isFinite(baseline) || baseline<=0) return null;
     return 100*(current/(current+baseline));
   }
+  function osAlertLevel(dropPct, limits) {
+    const medium=limits?.medium_pct, critical=limits?.critical_pct;
+    if (!Number.isFinite(dropPct) || !Number.isFinite(medium) || !Number.isFinite(critical) ||
+      !(0<=medium && medium<critical && critical<100)) return null;
+    return dropPct>=critical?2:dropPct>=medium?1:0;
+  }
   function osGaugeZones(limits) {
     const {peak_pct:peak,medium_pct:medium,critical_pct:critical}=limits || {};
     if (![peak,medium,critical].every(Number.isFinite) || !(0<peak && peak<medium && medium<critical && critical<100)) return null;
@@ -772,14 +776,13 @@
       const item=systems.find(system=>system.os===card.dataset.os) || {available:false};
       const sample=item.sample;
       const score=renderOSGauge(card,item);
-      card.dataset.level=score!==null?String(sample.level):'unknown';
-      const caution=score!==null && sample.level===0 && sample.drop_pct>=item.limits.peak_pct;
-      card.dataset.caution=String(caution);
-      card.querySelector('.os-state').textContent=score!==null?(caution?'Atenção':['Normal','Intermediário','Altíssimo'][sample.level]):sample?'Dados indisponíveis':'Sem dados';
+      const level=score!==null?osAlertLevel(sample.drop_pct,item.limits):null;
+      card.dataset.level=level===null?'unknown':String(level);
+      card.querySelector('.os-state').textContent=level!==null?['Normal','Atenção','Crítico'][level]:sample?'Dados indisponíveis':'Sem dados';
       if (item.limits) {
         const limits=item.limits;
         const line=document.createElement('p');
-        line.textContent=`${item.label}: pico ${numberText(limits.peak_pct)}%; intermediário ≥ ${numberText(limits.medium_pct)}%; altíssimo ≥ ${numberText(limits.critical_pct)}%. Amostra: ${limits.sample_count} horas; pico em ${dateText(limits.peak_hour)}.`;
+        line.textContent=`${item.label}: pico histórico (referência visual) ${numberText(limits.peak_pct)}%; Atenção ≥ ${numberText(limits.medium_pct)}%; Crítico ≥ ${numberText(limits.critical_pct)}%. Amostra: ${limits.sample_count} horas; pico em ${dateText(limits.peak_hour)}.`;
         if (sample) line.textContent+=` Índice de requisições: atual ${numberText(sample.current*100)}; mediana ${numberText(sample.baseline*100)}.`;
         $('os-limits').append(line);
       }
@@ -982,7 +985,7 @@
       countries: ['Variação de tráfego por país (HTTP/HTTPS)', 'Cobertura das requisições HTTP/HTTPS observadas pela Cloudflare (não bytes nem toda a internet). Média de referência: participação no total mundial dos 90 dias anteriores; esse valor define o ranking dos 30 maiores países. Participação atual: fatia mundial da última hora completa publicada. Variação: diferença percentual entre o tráfego individual nessa hora e a mediana das horas do mesmo dia da semana nos 90 dias anteriores, calculada em uma escala comum. Não é a diferença entre as duas participações. Normal: abaixo do limite de queda histórico; Relevante: queda acima do percentil 99 das quedas históricas (mínimo de 5%); Crítico: queda 20% superior ao limite relevante, limitada a 100%. Triângulos indicam aumento, queda ou estabilidade. A cor da variação segue o nível de criticidade: cinza para normal, amarelo para relevante e vermelho para crítico. Aumentos não geram alerta de queda. Coleta a cada 15 minutos, dados horários, em lotes de até 15 países. Traços e pontos cinza indicam dados não publicados ou indisponíveis.'],
       netflows: ['NetFlows: volume relativo de dados', 'Mede o volume de bytes transferidos na rede Cloudflare, incluindo seus diferentes serviços. Cada linha representa um continente. A escala de 0 a 100 compara a hora medida à mediana da mesma hora UTC dos 30 dias anteriores: 50 é o padrão, abaixo de 50 indica queda e acima indica aumento. Não representa uma porcentagem do tráfego mundial. Lacunas indicam dados indisponíveis.'],
       http: ['HTTP/HTTPS: requisições classificadas', 'Mede o volume de requisições web classificadas pela Cloudflare como provavelmente humanas, excluindo as automatizadas. Cada continente é comparado à mediana da mesma hora UTC dos 30 dias anteriores. 50 significa atividade habitual, valores inferiores indicam redução e superiores indicam aumento. A escala é um índice relativo, não uma contagem de pessoas nem o total de requisições.'],
-      os: ['Monitoramento por sistema operacional', 'Windows, macOS, Linux, iOS e Android: volume global de requisições web classificadas como humanas. Cada indicador compara a última hora completa à mediana da mesma hora e dia da semana nas quatro semanas anteriores. 50 é a referência normal; abaixo ou acima indica redução ou aumento. Atenção, intermediário e altíssimo seguem os limites de queda históricos de cada sistema. O contador mostra os episódios registrados.'],
+      os: ['Monitoramento por sistema operacional', 'Windows, macOS, Linux, iOS e Android: volume global de requisições web classificadas como humanas. Cada indicador compara a última hora completa à mediana da mesma hora e dia da semana nas quatro semanas anteriores. 50 é a referência normal; abaixo ou acima indica redução ou aumento. A queda atual define o estado com os limites exibidos em cada cartão: abaixo de 9% Normal, de 9% a menos de 15% Atenção e a partir de 15% Crítico. O pico histórico é apenas uma referência visual e não dispara alertas. O contador mostra os episódios registrados.'],
       outages: ['OUTAGES Monitor', 'Reúne anomalias de tráfego e interrupções observadas pela Cloudflare. OUTAGES · 24h conta novas anomalias na janela de 24 horas da referência dos dados. OUTAGES Ativos soma outages e anomalias ativos, sem duplicar anomalias vinculadas a outages ativos. Outages · total conta alertas de outage desde a ativação. Ver alertas abre os detalhes e o histórico. Não representa todas as interrupções da internet.'],
       incidents: ['Incidências ao longo do tempo', 'Eventos distintos registrados pela Cloudflare, agrupados pela data de início, com até 365 dias de histórico (um ano). Verde: anomalias; laranja: interrupções. Arraste o gráfico para navegar e o eixo X para ajustar o tempo. Arraste o eixo Y para ajustar de 9 a 50 incidências, com uma linha por incidência; picos acima de 50 expandem a escala automaticamente. As setas para cima/baixo também ajustam Y; duplo clique ou Home restaura. A média resume o período selecionado. Zero indica ausência de registros, não ausência comprovada de problemas.'],
       history: ['Histórico das verificações', 'Exibe os últimos 20 ciclos de coleta registrados no SQLite. Coleta: data e horário da execução. Estado: OK, parcial ou indisponível. Consultas API: quantidade de requisições realizadas. Regiões: continentes com dados disponíveis nas duas fontes. Erros: quantidade de falhas registradas no ciclo.']

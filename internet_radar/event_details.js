@@ -5,7 +5,7 @@
 })(globalThis, function () {
   'use strict';
   const systems = {WINDOWS: 'Windows', MACOSX: 'macOS', LINUX: 'Linux', IOS: 'iOS', ANDROID: 'Android'};
-  const level = value => value === 2 ? 'Altíssimo' : value === 1 ? 'Intermediário' : 'Normal';
+  const level = value => value === 2 ? 'Crítico' : value === 1 ? 'Atenção' : 'Normal';
   const number = value => Number.isFinite(value) ? value.toLocaleString('pt-BR', {maximumFractionDigits: 2}) : '—';
   const node = (tag, text, className) => {
     const item = document.createElement(tag);
