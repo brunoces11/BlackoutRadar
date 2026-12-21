@@ -45,10 +45,11 @@ namespace BlackoutRadar
         public long Cursor { get; set; }
         public bool Enabled { get; set; }
         public bool StartMinimized { get; set; }
+        public int ListFontSize { get; set; }
         public string Language { get; set; }
         public string Generation { get; set; }
         public List<Notice> Notices { get; set; }
-        public ClientState() { Enabled = true; StartMinimized = true; Notices = new List<Notice>(); Generation = Guid.NewGuid().ToString("N"); }
+        public ClientState() { Enabled = true; StartMinimized = true; ListFontSize = 9; Notices = new List<Notice>(); Generation = Guid.NewGuid().ToString("N"); }
     }
     public class ClientModel
     {
@@ -263,9 +264,12 @@ namespace BlackoutRadar
         readonly Button allButton = new Button { AutoSize = true };
         readonly Button openButton = new Button { AutoSize = true };
         readonly Button cloudflareButton = new Button { AutoSize = true };
+        readonly Button listFontDown = new Button { AutoSize = true, Text = "A−" };
+        readonly Button listFontUp = new Button { AutoSize = true, Text = "A+" };
         public const string CloudflareUrl = "https://radar.cloudflare.com/";
         readonly LinkLabel footer = new LinkLabel { Dock = DockStyle.Bottom, Height = 25, TextAlign = ContentAlignment.MiddleCenter };
         readonly ToolTip languageTips = new ToolTip();
+        Font listFont;
         TaskbarAlert taskbarAlert;
         long playingId;
         string statusKey = "connecting";
@@ -297,6 +301,8 @@ namespace BlackoutRadar
             allButton.Text = T("Marcar todas como lidas", "Mark all as read");
             openButton.Text = T("Abrir painel", "Open dashboard");
             cloudflareButton.Text = T("Abrir Cloudflare", "Open Cloudflare");
+            languageTips.SetToolTip(listFontDown, T("Diminuir fonte da lista (Ctrl + -; Ctrl + 0 restaura)", "Decrease list text size (Ctrl + -; Ctrl + 0 resets)"));
+            languageTips.SetToolTip(listFontUp, T("Aumentar fonte da lista (Ctrl + +; Ctrl + 0 restaura)", "Increase list text size (Ctrl + +; Ctrl + 0 resets)"));
             list.Columns[1].Text = T("Recebida / emitida", "Received / issued");
             list.Columns[2].Text = T("Alerta", "Alert");
             list.Columns[3].Text = T("Leitura", "Status");
@@ -323,6 +329,7 @@ namespace BlackoutRadar
         {
             statePath = path; showEvent = show;
             model = new ClientModel(StateFile.Load(path));
+            model.State.ListFontSize = NormalizeListFontSize(model.State.ListFontSize);
             Text = "Blackout Radar"; Size = new Size(820, 520); MinimumSize = new Size(660, 420);
             Font = new Font("Segoe UI", 9); StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -345,8 +352,12 @@ namespace BlackoutRadar
             readButton.Click += delegate { MarkRead(false); }; allButton.Click += delegate { MarkRead(true); };
             openButton.Click += delegate { Process.Start(new ProcessStartInfo(Transport.Site) { UseShellExecute = true }); };
             cloudflareButton.Click += delegate { Process.Start(new ProcessStartInfo(CloudflareUrl) { UseShellExecute = true }); };
+            listFontDown.Click += delegate { ChangeListFontSize(-1); };
+            listFontUp.Click += delegate { ChangeListFontSize(1); };
             top.Controls.Add(readButton); top.Controls.Add(allButton); top.Controls.Add(openButton); top.Controls.Add(cloudflareButton);
+            top.Controls.Add(listFontDown); top.Controls.Add(listFontUp);
             list.Columns.Add("ID", 65); list.Columns.Add("Recebida / emitida", 145); list.Columns.Add("Alerta", 420); list.Columns.Add("Leitura", 85);
+            ApplyListFontSize();
             list.SelectedIndexChanged += delegate { ShowDetails(); UpdateSelectionFooter(); };
             footer.LinkClicked += delegate { Process.Start(new ProcessStartInfo("https://criativai.site") { UseShellExecute = true }); };
             header.Controls.Add(top); header.Controls.Add(flags); Controls.Add(list); Controls.Add(details); Controls.Add(footer); Controls.Add(header);
@@ -368,7 +379,7 @@ namespace BlackoutRadar
                 if (!exiting && args.CloseReason == CloseReason.UserClosing) { args.Cancel = true; Hide(); }
             };
             VisibleChanged += delegate { UpdateTaskbar(); };
-            FormClosed += delegate { stopped.Set(); StopSound(); if (taskbarAlert != null) taskbarAlert.Dispose(); if (tray != null) tray.Dispose(); };
+            FormClosed += delegate { stopped.Set(); StopSound(); if (taskbarAlert != null) taskbarAlert.Dispose(); if (tray != null) tray.Dispose(); if (listFont != null) listFont.Dispose(); };
             // Create the handle before worker callbacks, even when the form stays hidden.
             IntPtr handle = Handle;
             tray = new Tray(handle);
@@ -380,6 +391,41 @@ namespace BlackoutRadar
             ApplyLanguage();
         }
         protected override void SetVisibleCore(bool value) { base.SetVisibleCore(value && (forceVisible || model == null || !model.State.StartMinimized)); }
+        public static int NormalizeListFontSize(int value) { return value < 8 || value > 24 ? 9 : value; }
+        void ApplyListFontSize()
+        {
+            Font replacement = new Font(Font.FontFamily, model.State.ListFontSize, Font.Style, GraphicsUnit.Point);
+            Font previous = listFont;
+            listFont = replacement; list.Font = replacement;
+            if (previous != null) previous.Dispose();
+        }
+        void ChangeListFontSize(int delta)
+        {
+            int next = Math.Max(8, Math.Min(24, model.State.ListFontSize + delta));
+            if (next == model.State.ListFontSize) return;
+            lock (gate) { model.State.ListFontSize = next; Save(); }
+            ApplyListFontSize();
+        }
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+        {
+            if ((keyData & Keys.Control) == Keys.Control)
+            {
+                Keys key = keyData & Keys.KeyCode;
+                if (key == Keys.Oemplus || key == Keys.Add) { ChangeListFontSize(1); return true; }
+                if (key == Keys.OemMinus || key == Keys.Subtract) { ChangeListFontSize(-1); return true; }
+                if (key == Keys.D0 || key == Keys.NumPad0)
+                {
+                    int next = NormalizeListFontSize(0);
+                    if (model.State.ListFontSize != next)
+                    {
+                        lock (gate) { model.State.ListFontSize = next; Save(); }
+                        ApplyListFontSize();
+                    }
+                    return true;
+                }
+            }
+            return base.ProcessCmdKey(ref message, keyData);
+        }
         public void ShowRadar() { forceVisible = true; try { Show(); } finally { forceVisible = false; } WindowState = FormWindowState.Normal; Activate(); }
         protected override void WndProc(ref Message message)
         {

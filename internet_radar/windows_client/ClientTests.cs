@@ -62,6 +62,9 @@ namespace BlackoutRadar
                     "apito_03_grave.wav", "apito_09_harmonico.wav", "apito_03_grave.wav" }),
                     "Country, continent and traffic anomaly alerts use severity-based sounds");
                 Check(RadarForm.CloudflareUrl == "https://radar.cloudflare.com/", "Cloudflare button target");
+                Check(new ClientState().ListFontSize == 9 && RadarForm.NormalizeListFontSize(7) == 9 &&
+                    RadarForm.NormalizeListFontSize(8) == 8 && RadarForm.NormalizeListFontSize(18) == 18 &&
+                    RadarForm.NormalizeListFontSize(25) == 9, "List font default and safe size normalization");
                 long oldCursor = model.State.Cursor; int oldCount = model.State.Notices.Count;
                 bool rejected = false;
                 try { model.Apply(Page(6, 6, Item(5, "outage", 1), Item(6, "invalid", 1))); }
@@ -75,11 +78,13 @@ namespace BlackoutRadar
                 string directory = Path.Combine(Path.GetTempPath(), "radar-client-tests-" + Guid.NewGuid().ToString("N"));
                 string path = Path.Combine(directory, "state.json");
                 model.State.Language = "en";
+                model.State.ListFontSize = 16;
                 string generation = model.State.Generation;
                 StateFile.Save(path, model.State);
                 ClientModel restored = new ClientModel(StateFile.Load(path));
                 Check(restored.State.Cursor == 6 && restored.Due(0).Single().notification_id == 6, "Restart preserves unread and cursor");
                 Check(restored.State.Language == "en", "Language persists");
+                Check(restored.State.ListFontSize == 16, "List font preference persists");
                 Check(restored.State.Generation == generation, "Notification generation persists across restarts");
                 restored.State.Enabled = false; StateFile.Save(path, restored.State);
                 Check(!StateFile.Load(path).Enabled, "Settings persist");
