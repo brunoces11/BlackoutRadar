@@ -57,8 +57,8 @@ namespace BlackoutRadar
             [PreserveSig] int UnregisterTab(IntPtr tab);
             [PreserveSig] int SetTabOrder(IntPtr tab, IntPtr insertBefore);
             [PreserveSig] int SetTabActive(IntPtr tab, IntPtr parent, uint reserved);
-            [PreserveSig] int ThumbBarAddButtons(IntPtr window, uint count, [In] ThumbButton[] buttons);
-            [PreserveSig] int ThumbBarUpdateButtons(IntPtr window, uint count, [In] ThumbButton[] buttons);
+            [PreserveSig] int ThumbBarAddButtons(IntPtr window, uint count, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] ThumbButton[] buttons);
+            [PreserveSig] int ThumbBarUpdateButtons(IntPtr window, uint count, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] ThumbButton[] buttons);
             [PreserveSig] int ThumbBarSetImageList(IntPtr window, IntPtr imageList);
             [PreserveSig] int SetOverlayIcon(IntPtr window, IntPtr icon, [MarshalAs(UnmanagedType.LPWStr)] string description);
             [PreserveSig] int SetThumbnailTooltip(IntPtr window, [MarshalAs(UnmanagedType.LPWStr)] string tooltip);
@@ -113,6 +113,7 @@ namespace BlackoutRadar
             }
             catch (COMException) { toolbarAdded = false; }
             catch (InvalidCastException) { toolbarAdded = false; }
+            catch (ArgumentException) { toolbarAdded = false; }
         }
 
         public void ShowAlert() { Show(); ShowWindow(Handle, SwShowMinNoActive); AddThumbnailButtons(); }
@@ -125,6 +126,7 @@ namespace BlackoutRadar
             {
                 try { taskbar.ThumbBarUpdateButtons(Handle, (uint)buttons.Length, buttons); }
                 catch (COMException) { }
+                catch (ArgumentException) { }
             }
         }
 

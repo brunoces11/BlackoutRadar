@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 
 namespace BlackoutRadar
 {
@@ -62,6 +63,17 @@ namespace BlackoutRadar
                     "apito_03_grave.wav", "apito_09_harmonico.wav", "apito_03_grave.wav" }),
                     "Country, continent and traffic anomaly alerts use severity-based sounds");
                 Check(RadarForm.CloudflareUrl == "https://radar.cloudflare.com/", "Cloudflare button target");
+                Type taskbarType = typeof(TaskbarAlert);
+                Type taskbarInterface = taskbarType.GetNestedType("ITaskbarList3", BindingFlags.NonPublic);
+                Type buttonType = taskbarType.GetNestedType("ThumbButton", BindingFlags.NonPublic);
+                foreach (string methodName in new[] { "ThumbBarAddButtons", "ThumbBarUpdateButtons" })
+                {
+                    ParameterInfo buttons = taskbarInterface.GetMethod(methodName).GetParameters()[2];
+                    MarshalAsAttribute marshal = (MarshalAsAttribute)Attribute.GetCustomAttribute(buttons, typeof(MarshalAsAttribute));
+                    Check(marshal != null && marshal.Value == UnmanagedType.LPArray && marshal.SizeParamIndex == 1,
+                        methodName + " marshals a native array with the button count");
+                }
+                Check(Marshal.SizeOf(buttonType) == (IntPtr.Size == 8 ? 552 : 540), "Native thumbnail button layout");
                 Check(new ClientState().ListFontSize == 9 && RadarForm.NormalizeListFontSize(7) == 9 &&
                     RadarForm.NormalizeListFontSize(8) == 8 && RadarForm.NormalizeListFontSize(18) == 18 &&
                     RadarForm.NormalizeListFontSize(25) == 9, "List font default and safe size normalization");
