@@ -22,6 +22,7 @@ namespace BlackoutRadar
         readonly Action<int> action;
         readonly ThumbButton[] buttons = new ThumbButton[3];
         ITaskbarList3 taskbar;
+        bool taskbarInitialized;
         bool toolbarAdded;
 
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
@@ -100,14 +101,15 @@ namespace BlackoutRadar
             try
             {
                 if (taskbar == null)
-                {
                     taskbar = (ITaskbarList3)new TaskbarListClass();
+                if (!taskbarInitialized)
+                {
                     int initialized = taskbar.HrInit();
-                    if (initialized < 0) Marshal.ThrowExceptionForHR(initialized);
+                    if (initialized < 0) return;
+                    taskbarInitialized = true;
                 }
                 int result = taskbar.ThumbBarAddButtons(Handle, (uint)buttons.Length, buttons);
-                if (result < 0) Marshal.ThrowExceptionForHR(result);
-                toolbarAdded = true;
+                toolbarAdded = result >= 0;
             }
             catch (COMException) { toolbarAdded = false; }
             catch (InvalidCastException) { toolbarAdded = false; }
