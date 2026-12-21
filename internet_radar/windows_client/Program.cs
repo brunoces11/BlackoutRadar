@@ -304,8 +304,7 @@ namespace BlackoutRadar
             menu.Items[1].Text = allButton.Text;
             menu.Items[2].Text = enabled.Text; menu.Items[3].Text = startup.Text; menu.Items[4].Text = minimized.Text;
             menu.Items[6].Text = T("Sair", "Exit");
-            footer.Text = T("Idealizado e desenvolvido por Bruno Cesar @CriativaAI.site", "Designed and developed by Bruno Cesar @CriativaAI.site");
-            footer.LinkArea = new LinkArea(footer.Text.IndexOf("CriativaAI.site", StringComparison.Ordinal), "CriativaAI.site".Length);
+            UpdateSelectionFooter();
             UpdateStatus(); RefreshRows();
             if (taskbarAlert != null) taskbarAlert.SetLanguage(Lang);
         }
@@ -348,7 +347,7 @@ namespace BlackoutRadar
             cloudflareButton.Click += delegate { Process.Start(new ProcessStartInfo(CloudflareUrl) { UseShellExecute = true }); };
             top.Controls.Add(readButton); top.Controls.Add(allButton); top.Controls.Add(openButton); top.Controls.Add(cloudflareButton);
             list.Columns.Add("ID", 65); list.Columns.Add("Recebida / emitida", 145); list.Columns.Add("Alerta", 420); list.Columns.Add("Leitura", 85);
-            list.SelectedIndexChanged += delegate { ShowDetails(); };
+            list.SelectedIndexChanged += delegate { ShowDetails(); UpdateSelectionFooter(); };
             footer.LinkClicked += delegate { Process.Start(new ProcessStartInfo("https://criativai.site") { UseShellExecute = true }); };
             header.Controls.Add(top); header.Controls.Add(flags); Controls.Add(list); Controls.Add(details); Controls.Add(footer); Controls.Add(header);
             enabled.CheckedChanged += delegate { lock (gate) { model.State.Enabled = enabled.Checked; Save(); } if (!enabled.Checked) StopSound(); RefreshRows(); };
@@ -441,6 +440,15 @@ namespace BlackoutRadar
             foreach (long id in ids) { try { ToastNotificationManagerCompat.History.Remove(id.ToString(CultureInfo.InvariantCulture)); } catch (Exception) { } }
             RefreshRows();
         }
+        void UpdateSelectionFooter()
+        {
+            int count = list.SelectedItems.Count;
+            string prefix = T("Selecionados: ", "Selected: ") + count.ToString(CultureInfo.CurrentCulture) + " · ";
+            string credits = T("Idealizado e desenvolvido por Bruno Cesar @CriativaAI.site", "Designed and developed by Bruno Cesar @CriativaAI.site");
+            footer.Text = prefix + credits;
+            int linkStart = footer.Text.IndexOf("CriativaAI.site", StringComparison.Ordinal);
+            footer.LinkArea = linkStart >= 0 ? new LinkArea(linkStart, "CriativaAI.site".Length) : new LinkArea(0, 0);
+        }
         void TaskbarAction(int id)
         {
             if (id == 1) Process.Start(new ProcessStartInfo(Transport.Site) { UseShellExecute = true });
@@ -495,6 +503,16 @@ namespace BlackoutRadar
         void RefreshRows()
         {
             List<long> selected = list.SelectedItems.Cast<ListViewItem>().Select(i => (long)i.Tag).ToList();
+            long? visibleAnchor = null;
+            if (list.Items.Count > 0)
+            {
+                try
+                {
+                    ListViewItem top = list.TopItem;
+                    if (top != null && top.Index > 0) visibleAnchor = (long)top.Tag;
+                }
+                catch (InvalidOperationException) { }
+            }
             rebuilding = true; list.BeginUpdate(); list.Items.Clear();
             lock (gate)
                 foreach (Notice notice in model.State.Notices.OrderByDescending(n => n.notification_id))
@@ -507,6 +525,16 @@ namespace BlackoutRadar
                     list.Items.Add(item); item.Selected = selected.Contains(notice.notification_id);
                 }
             list.EndUpdate(); rebuilding = false; ShowDetails(); UpdateTaskbar();
+            if (visibleAnchor.HasValue)
+            {
+                ListViewItem anchor = list.Items.Cast<ListViewItem>().FirstOrDefault(item => (long)item.Tag == visibleAnchor.Value);
+                if (anchor != null)
+                {
+                    try { list.TopItem = anchor; }
+                    catch (InvalidOperationException) { anchor.EnsureVisible(); }
+                }
+            }
+            UpdateSelectionFooter();
         }
         void ShowDetails()
         {
