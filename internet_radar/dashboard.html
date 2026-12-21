@@ -710,7 +710,7 @@
   }
   function osGaugeZones(limits) {
     const {peak_pct:peak,medium_pct:medium,critical_pct:critical}=limits || {};
-    if (![peak,medium,critical].every(Number.isFinite) || !(0<peak && peak<medium && medium<critical && critical<100)) return null;
+    if (![peak,medium,critical].every(Number.isFinite) || !(0<peak && peak<=100 && 0<=medium && medium<critical && critical<100)) return null;
     const atPeak=osGaugeScore(1-peak/100,1);
     const redEnd=Math.min(10,atPeak),orangeEnd=Math.min(30,atPeak);
     return [[0,redEnd,'#ff3030'],[redEnd,orangeEnd,'#ff8c00'],
