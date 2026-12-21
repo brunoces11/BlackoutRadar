@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -21,11 +22,13 @@ namespace BlackoutRadar
         readonly uint taskbarButtonCreated = RegisterWindowMessage("TaskbarButtonCreated");
         readonly Action<int> action;
         readonly ThumbButton[] buttons = new ThumbButton[3];
+        Icon readIcon, globeIcon;
         ITaskbarList3 taskbar;
         bool taskbarInitialized;
         bool toolbarAdded;
 
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int command);
+        [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessage(string message);
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -72,9 +75,37 @@ namespace BlackoutRadar
             FormBorderStyle = FormBorderStyle.Sizable;
             StartPosition = FormStartPosition.Manual;
             WindowState = FormWindowState.Minimized;
-            buttons[0] = CreateButton(3, SystemIcons.Shield, language == "en" ? "Mark All as Read" : "Marcar todas como lidas");
+            readIcon = CreateActionIcon(true);
+            try { globeIcon = CreateActionIcon(false); }
+            catch { readIcon.Dispose(); throw; }
+            buttons[0] = CreateButton(3, readIcon, language == "en" ? "Mark All as Read" : "Marcar todas como lidas");
             buttons[1] = CreateButton(1, SystemIcons.Application, language == "en" ? "Open Dashboard" : "Abrir painel");
-            buttons[2] = CreateButton(2, SystemIcons.Information, language == "en" ? "Open Cloudflare Radar" : "Abrir Cloudflare Radar");
+            buttons[2] = CreateButton(2, globeIcon, language == "en" ? "Open Cloudflare Radar" : "Abrir Cloudflare Radar");
+        }
+
+        static Icon CreateActionIcon(bool check)
+        {
+            using (Bitmap bitmap = new Bitmap(32, 32))
+            {
+                using (Graphics graphics = Graphics.FromImage(bitmap))
+                using (Pen pen = new Pen(check ? Color.LimeGreen : Color.DeepSkyBlue, check ? 4.5f : 2.2f))
+                {
+                    graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
+                    if (check) graphics.DrawLines(pen, new PointF[] { new PointF(4, 16), new PointF(12, 24), new PointF(28, 7) });
+                    else
+                    {
+                        graphics.DrawEllipse(pen, 3, 3, 26, 26);
+                        graphics.DrawEllipse(pen, 10, 3, 12, 26);
+                        graphics.DrawLine(pen, 4, 16, 28, 16);
+                        graphics.DrawArc(pen, 5, 8, 22, 8, 0, 180);
+                        graphics.DrawArc(pen, 5, 16, 22, 8, 180, 180);
+                    }
+                }
+                IntPtr handle = bitmap.GetHicon();
+                try { using (Icon icon = Icon.FromHandle(handle)) return (Icon)icon.Clone(); }
+                finally { DestroyIcon(handle); }
+            }
         }
 
         static ThumbButton CreateButton(uint id, Icon icon, string tooltip)
@@ -167,6 +198,11 @@ namespace BlackoutRadar
                 taskbar = null;
             }
             base.Dispose(disposing);
+            if (disposing)
+            {
+                if (readIcon != null) { readIcon.Dispose(); readIcon = null; }
+                if (globeIcon != null) { globeIcon.Dispose(); globeIcon = null; }
+            }
         }
     }
 }
