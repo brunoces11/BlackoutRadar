@@ -8,7 +8,7 @@ const clientSource = readFileSync(new URL('./web_push.js', import.meta.url), 'ut
 const workerSource = readFileSync(new URL('./sw.js', import.meta.url), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-async function browser({ ios = false, standalone = false, permission = 'granted' } = {}) {
+async function browser({ ios = false, standalone = false, permission = 'granted', notification = false } = {}) {
   const elements = new Map();
   for (const id of ['push-toggle', 'push-test', 'push-feedback', 'notification-settings', 'push-controls', 'push-controls-ios']) {
     elements.set(id, { disabled: true, textContent: '', events: {}, children: [], append(child) { this.children.push(child); }, addEventListener(name, fn) { this.events[name] = fn; } });
@@ -30,11 +30,11 @@ async function browser({ ios = false, standalone = false, permission = 'granted'
     Notification: { permission: 'default', requestPermission() { calls.push(['permission']); return Promise.resolve(permission); } },
     isSecureContext: true, crypto: webcrypto, Uint8Array, URLSearchParams,
     localStorage: { getItem: k => store.get(k), setItem: (k, v) => store.set(k, v) },
-    matchMedia: () => ({ matches: standalone }), location: { search: '' },
+    matchMedia: () => ({ matches: standalone }), location: { search: notification ? '?notification=9' : '' },
     atob: s => Buffer.from(s, 'base64').toString('binary'), btoa: s => Buffer.from(s, 'binary').toString('base64'),
     async fetch(url, options) {
       calls.push([url, options]);
-      return { ok: true, json: async () => url === '/api/push/status' ? { enabled: true, public_key: 'AAAA' } : { subscribed: true, queued: true } };
+      return { ok: true, json: async () => url === '/api/push/status' ? { enabled: true, public_key: 'AAAA' } : url.startsWith('/api/notifications/feed') ? {items: [{notification_id: 9, title: 'Teste', body: 'Detalhes'}]} : { subscribed: true, queued: true } };
     }
   };
   context.window = { PushManager: function () {}, Notification: context.Notification };
@@ -42,6 +42,12 @@ async function browser({ ios = false, standalone = false, permission = 'granted'
   await settle(); await settle();
   return { elements, calls, store };
 }
+
+test('notification links do not expand settings automatically', async () => {
+  const { elements } = await browser({ notification: true });
+  assert.notEqual(elements.get('notification-settings').open, true);
+  assert.match(elements.get('push-feedback').textContent, /Alerta #9: Teste/);
+});
 
 test('iPhone explains Home Screen and requests no permission automatically', async () => {
   const { elements, calls } = await browser({ ios: true });

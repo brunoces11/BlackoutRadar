@@ -58,6 +58,16 @@ test('both language switches preserve expanded and collapsed cards without persi
   assert.equal(reloadedCards[0].open, false);
 });
 
+test('notification settings start collapsed after a language switch', () => {
+  const storage = new Map();
+  const original = [{id: 'notification-settings', open: true, closest: () => null}, {open: true, closest: () => null}];
+  const app = setup('http://localhost:8765/', {storage, cards: original});
+  app.window.RadarI18n.switchLanguage('en');
+  const reloaded = [{id: 'notification-settings', open: false, closest: () => null}, {open: false, closest: () => null}];
+  setup(app.destination(), {storage, cards: reloaded}).window.RadarI18n.restoreExpandedCards();
+  assert.deepEqual(reloaded.map(card => card.open), [false, true]);
+});
+
 test('unavailable or invalid session storage does not block language switching or translation', () => {
   const app = setup('http://localhost:8765/');
   Object.defineProperty(app.window, 'sessionStorage', {get() { throw new Error('Storage blocked'); }});

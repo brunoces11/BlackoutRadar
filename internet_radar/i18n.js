@@ -168,7 +168,7 @@
       const state = JSON.parse(value);
       if (state.path !== new URL(root.location.href).pathname || !Array.isArray(state.open)) return;
       expandableCards().forEach((card, index) => {
-        if (typeof state.open[index] === 'boolean') card.open = state.open[index];
+        if (card.id !== 'notification-settings' && typeof state.open[index] === 'boolean') card.open = state.open[index];
       });
     } catch (_) { /* Language switching still works if session storage is unavailable. */ }
   }

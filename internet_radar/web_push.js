@@ -93,7 +93,6 @@
         const response = await fetch(`/api/notifications/feed?after=${Math.max(0, Number(id) - 1)}&limit=1`);
         const item = (await response.json()).items?.[0];
         if (item && String(item.notification_id) === id) {
-          document.getElementById('notification-settings').open = true;
           message(`Alerta #${id}: ${item.title}. ${item.body}`);
         }
       }
