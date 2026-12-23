@@ -79,6 +79,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.56), '1.235');
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.12), '1.234');
   window.SVGElement.prototype.setPointerCapture = function () {};
+  window.HTMLElement.prototype.setPointerCapture = function () {};
   const drawingLayer = window.document.querySelector('.drawing-layer');
   const pointer = (element, type, x, y) => { const event = new window.MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y }); Object.defineProperty(event, 'pointerId', { value: 1 }); element.dispatchEvent(event); };
   assert.ok(Number(window.getComputedStyle(drawingLayer).zIndex) > 2);
@@ -112,6 +113,15 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.ok(persisted.drawings.every(item => item.id && item.line_style === 'solid'));
   await act(async () => pointer(window.document.querySelector('.drawing-hit'), 'pointerdown', 10, 10));
   assert.ok(window.document.querySelector('.drawing-settings'));
+  const toolbar = window.document.querySelector('.drawing-settings');
+  const dragHandle = window.document.querySelector('.drawing-settings-drag');
+  assert.ok(window.document.querySelector('[aria-label="Excluir desenho"] svg'));
+  assert.equal(window.document.querySelectorAll('.drawing-select svg').length, 2);
+  await act(async () => { pointer(dragHandle, 'pointerdown', 10, 10); pointer(dragHandle, 'pointermove', 60, 40); pointer(dragHandle, 'pointerup', 60, 40); });
+  assert.match(toolbar.style.transform, /50px.*30px/);
+  const widthSelect = window.document.querySelector('[aria-label="Espessura da linha"]');
+  await act(async () => { widthSelect.value = '4'; widthSelect.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  assert.equal(widthSelect.value, '4');
   await act(async () => { pointer(drawingLayer, 'pointermove', 10, 15); pointer(drawingLayer, 'pointerup', 10, 15); });
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
   assert.equal(persisted.drawings[0].first.price, 15);
