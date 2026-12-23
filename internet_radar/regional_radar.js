@@ -50,10 +50,12 @@
 
   function init() {
     const body = document.getElementById('regional-rows');
+    const islandsBody = document.getElementById('pacific-islands-rows');
+    const islandCodes = new Set(['GU', 'FJ', 'NC', 'SB', 'WS', 'KI']);
     const alert = document.getElementById('regional-alert');
     const health = document.getElementById('regional-health');
     const acknowledge = document.getElementById('regional-ack');
-    if (!body || !alert || !health || !acknowledge) return;
+    if (!body || !islandsBody || !alert || !health || !acknowledge) return;
     const english = () => globalThis.RadarI18n?.english === true;
     const label = state => (english() ? englishLabels : labels)[state] || labels.unknown;
     const pct = value => Number.isFinite(value) ? `${format(value)}%` : '—';
@@ -82,6 +84,7 @@
     function render() {
       const locations = Array.isArray(data?.locations) ? data.locations : [];
       body.replaceChildren();
+      islandsBody.replaceChildren();
       for (const location of locations) {
         const row = document.createElement('tr');
         cell(row, location.name || location.code);
@@ -100,12 +103,13 @@
         statusText.textContent = label(state);
         statusContent.append(dot, statusText);
         signal.append(statusContent);
-        body.append(row);
+        (islandCodes.has(location.code) ? islandsBody : body).append(row);
       }
-      if (!locations.length) {
+      for (const targetBody of [body, islandsBody]) {
+        if (targetBody.children.length) continue;
         const row = document.createElement('tr'), td = cell(row,
           english() ? 'Waiting for regional source data.' : 'Aguardando dados das fontes regionais.', 'muted');
-        td.colSpan = 5; body.append(row);
+        td.colSpan = 5; targetBody.append(row);
       }
       const episode = data?.episode;
       if (episode) {

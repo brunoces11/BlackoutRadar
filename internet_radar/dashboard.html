@@ -464,7 +464,7 @@
   </section>
   <section class="panel regional-panel" aria-labelledby="regional-heading">
     <div class="section-head"><div><h2 id="regional-heading">Radar regional · Ásia-Pacífico</h2>
-      <div class="muted">China · Índia · Austrália · Nova Zelândia · Japão · Guam · Fiji · Nova Caledônia · Ilhas Salomão · Samoa · Kiribati</div></div></div>
+      <div class="muted">China · Índia · Austrália · Nova Zelândia · Japão</div></div></div>
     <div class="regional-alert" id="regional-alert" data-level="normal" role="status">Aguardando a primeira coleta regional</div>
     <div class="table-wrap"><table class="regional-table" aria-describedby="regional-health regional-caption">
       <thead><tr><th scope="col">Localidade</th><th scope="col">HTTP/HTTPS · índice / variação</th>
@@ -475,6 +475,17 @@
     <div class="regional-actions"><p id="regional-health" role="status">Aguardando coleta regional</p>
       <button id="regional-ack" type="button" disabled>Reconhecer alertas regionais</button></div>
     <p class="regional-caption" id="regional-caption">Índice HTTP/NetFlows: 50 = mediana. RIPEstat mostra o total de prefixos IPv4+IPv6 vistos no RIPE RIS; os dados de 5 min são consolidados em janelas de 15 min e consultados a cada 30 min. Alertas usam queda acima do P99 histórico (piso de 5%) e persistência em 2 de 3 intervalos; proxies territoriais estão identificados.</p>
+  </section>
+  <section class="panel regional-panel" aria-labelledby="pacific-islands-heading">
+    <div class="section-head"><div><h2 id="pacific-islands-heading">Ilhas Remotas Pacífico</h2>
+      <div class="muted">Guam · Fiji · Nova Caledônia · Ilhas Salomão · Samoa · Kiribati</div></div></div>
+    <div class="table-wrap"><table class="regional-table" aria-describedby="regional-health regional-caption">
+      <thead><tr><th scope="col">Localidade</th><th scope="col">HTTP/HTTPS · índice / variação</th>
+        <th scope="col">NetFlows · índice / variação</th><th scope="col">RIPEstat · prefixos BGP / variação</th>
+        <th scope="col">Sinal</th></tr></thead>
+      <tbody id="pacific-islands-rows"><tr><td colspan="5" class="muted">Aguardando dados das fontes regionais.</td></tr></tbody>
+    </table></div>
+    <p class="regional-caption">A coleta e os alertas regionais são compartilhados com o card Ásia-Pacífico.</p>
   </section>
   <section class="panel history"><div class="section-head"><div><h2>Histórico das verificações<button type="button" class="card-help-button" data-card-help="history" aria-label="Ajuda sobre histórico das verificações" aria-controls="card-help-popup" aria-expanded="false">?</button></h2><div class="muted">Últimos 20 ciclos gravados no SQLite</div></div>
     <span class="muted" id="source-update">Fonte atualizada: —</span></div>

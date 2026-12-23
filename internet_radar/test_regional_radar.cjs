@@ -25,11 +25,12 @@ class Element {
 }
 
 async function testRenderAndAcknowledgement() {
-  const body = new Element(), alert = new Element(), health = new Element(), acknowledge = new Element();
-  const elements = {'regional-rows': body, 'regional-alert': alert,
+  const body = new Element(), islandsBody = new Element(), alert = new Element(), health = new Element(), acknowledge = new Element();
+  const elements = {'regional-rows': body, 'pacific-islands-rows': islandsBody, 'regional-alert': alert,
     'regional-health': health, 'regional-ack': acknowledge};
   global.document = {getElementById: id => elements[id], createElement: () => new Element()};
   const targets = [
+    ...['GU', 'FJ', 'NC', 'SB', 'WS', 'KI'].map(code => ({code, name: code})),
     {code: 'JP', name: 'Japão', http: {fresh: true, score: 42, delta_pct: -20, status: 'critical', persistent: true, relevant_drop: 5},
       netflows: {fresh: true, score: 50, delta_pct: 0, status: 'normal', persistent: false, relevant_drop: 5},
       bgp: {fresh: true, score: 40, value: 1200, delta_pct: -20, status: 'critical', persistent: true, relevant_drop: 5}},
@@ -52,6 +53,7 @@ async function testRenderAndAcknowledgement() {
     init();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(body.children.length, 4);
+    assert.deepEqual(islandsBody.children.map(row => row.children[0].textContent), ['GU', 'FJ', 'NC', 'SB', 'WS', 'KI']);
     assert.equal(body.children[0].children[4].dataset.state, 'critical');
     assert.equal(body.children[0].children[4].children[0].children[0].className, 'country-dot critical');
     assert.equal(body.children[0].children[4].children[0].children[1].textContent, 'Crítico');
