@@ -4,10 +4,12 @@ import BtcChart from './BtcChart';
 import { candles, localCandles, DataChanged, type Page, type Resolution } from './api';
 import { mergeMinute, subscribeCandles } from './live';
 
-const stamp = (timestamp: number) => new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'medium' }).format(new Date(timestamp * 1000));
+const stamp = (timestamp: number, timeZone: string) => new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'medium' }).format(new Date(timestamp * 1000));
 
 export default function App() {
   const [resolution, setResolution] = useState<Resolution>('1D');
+  const [timeZone, setTimeZone] = useState<'UTC' | 'America/Sao_Paulo'>('UTC');
+  const timezoneDialog = useRef<HTMLDialogElement>(null);
   const [page, setPage] = useState<Page | null>(null);
   const [data, setData] = useState<CandlestickData<UTCTimestamp>[]>([]);
   const [error, setError] = useState('');
@@ -127,20 +129,26 @@ export default function App() {
 
   return <main>
     <header>
-      <div className="identity"><strong>BTC-PERPETUAL</strong><span>Deribit</span><span className="separator">·</span><span>UTC</span></div>
+      <div className="identity"><strong>BTC Deribit</strong><span className="separator">·</span><button type="button" aria-label="Escolher fuso horário" onClick={() => timezoneDialog.current?.showModal()}>{timeZone === 'UTC' ? 'UTC' : 'Brasília'}</button></div>
       <div className="periods" aria-label="Período do gráfico">
         <select aria-label="Período do gráfico" value={resolution} onChange={(event) => setResolution(event.target.value as Resolution)}>
-          <option value="15M">15 minutos</option><option value="30M">30 minutos</option>
-          <option value="1H">1 hora</option><option value="2H">2 horas</option>
-          <option value="4H">4 horas</option><option value="12H">12 horas</option>
-          <option value="1D">1 dia</option><option value="1W">1 semana</option>
+          <option value="15M">15m</option><option value="30M">30m</option>
+          <option value="1H">1h</option><option value="2H">2h</option>
+          <option value="4H">4h</option><option value="12H">12h</option>
+          <option value="1D">1d</option><option value="1W">1s</option>
         </select>
       </div>
     </header>
     <section className="chart-area">
-      <BtcChart data={data} resolution={resolution} onOlder={older} />
+      <BtcChart data={data} resolution={resolution} timeZone={timeZone} onOlder={older} />
       {(loading || error) && <div className="overlay" role="status">{loading ? 'Carregando histórico…' : <><span>{error}</span><button onClick={() => setRetry((value) => value + 1)}>Tentar novamente</button></>}</div>}
     </section>
-    <footer><span>{connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000)} UTC` : page ? `Referência: ${stamp(page.last_closed_end)} UTC` : 'Aguardando dados'}</span><span className={`connection ${connection}`}>{connection === 'live' ? '● Ao vivo · Deribit' : connection === 'waiting' ? '● Conectando à Deribit' : '● Desconectado · tentando reconectar'}</span></footer>
+    <footer><span>{connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}</span><span className={`connection ${connection}`}>{connection === 'live' ? '● Ao vivo · Deribit' : connection === 'waiting' ? '● Conectando à Deribit' : '● Desconectado · tentando reconectar'}</span></footer>
+    <dialog ref={timezoneDialog} className="timezone-dialog" aria-labelledby="timezone-title">
+      <h2 id="timezone-title">Fuso horário</h2>
+      <button type="button" aria-pressed={timeZone === 'UTC'} onClick={() => { setTimeZone('UTC'); timezoneDialog.current?.close(); }}>Deribit · UTC</button>
+      <button type="button" aria-pressed={timeZone === 'America/Sao_Paulo'} onClick={() => { setTimeZone('America/Sao_Paulo'); timezoneDialog.current?.close(); }}>Brasil · Brasília</button>
+      <form method="dialog"><button type="submit">Fechar</button></form>
+    </dialog>
   </main>;
 }

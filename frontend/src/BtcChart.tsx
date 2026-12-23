@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { CandlestickSeries, ColorType, createChart, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
+import { CandlestickSeries, ColorType, createChart, TickMarkType, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
 
-type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; onOlder: () => void };
+type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void };
 
-export default function BtcChart({ data, resolution, onOlder }: Props) {
+export default function BtcChart({ data, resolution, timeZone, onOlder }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ReturnType<typeof createChart> | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
@@ -20,10 +20,7 @@ export default function BtcChart({ data, resolution, onOlder }: Props) {
       grid: { vertLines: { color: '#151d28' }, horzLines: { color: '#151d28' } },
       rightPriceScale: { borderColor: '#26303d' },
       timeScale: { borderColor: '#26303d', timeVisible: true },
-      localization: { locale: 'pt-BR', timeFormatter: (time: Time) => {
-        if (typeof time !== 'number') return String(time);
-        return new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'short' }).format(new Date(time * 1000)) + ' UTC';
-      } },
+      localization: { locale: 'pt-BR' },
     });
     const series = chart.addSeries(CandlestickSeries, { upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350' });
     chartRef.current = chart;
@@ -41,6 +38,17 @@ export default function BtcChart({ data, resolution, onOlder }: Props) {
       previous.current = { resolution: '', first: 0, length: 0 };
     };
   }, []);
+
+  useEffect(() => {
+    chartRef.current?.applyOptions({
+      localization: { timeFormatter: (time: Time) => typeof time === 'number' ? new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'short' }).format(new Date(time * 1000)) : String(time) },
+      timeScale: { tickMarkFormatter: (time: Time, type: TickMarkType) => {
+        if (typeof time !== 'number') return null;
+        const options: Intl.DateTimeFormatOptions = type === TickMarkType.Year ? { year: 'numeric' } : type === TickMarkType.Month ? { month: 'short' } : type === TickMarkType.DayOfMonth ? { day: '2-digit', month: '2-digit' } : { hour: '2-digit', minute: '2-digit', ...(type === TickMarkType.TimeWithSeconds ? { second: '2-digit' } : {}) };
+        return new Intl.DateTimeFormat('pt-BR', { timeZone, ...options }).format(new Date(time * 1000));
+      } },
+    });
+  }, [timeZone]);
 
   useEffect(() => {
     const chart = chartRef.current;

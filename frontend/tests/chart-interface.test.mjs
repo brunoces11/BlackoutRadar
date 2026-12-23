@@ -24,6 +24,9 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   const requests = [];
   const batches = [];
   const updates = [];
+  const chartOptions = [];
+  window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  window.HTMLDialogElement.prototype.close = function () { this.open = false; };
   const now = Math.floor(Date.now() / 1000);
   const daily = Math.floor((now - 28800) / 86400) * 86400 + 28800;
   const hourly = Math.floor(now / 3600) * 3600;
@@ -34,6 +37,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     getRange() { return range; },
     setRange(value) { range = value; },
     setData(value) { batches.push(value); },
+    applyOptions(value) { chartOptions.push(value); },
   };
   globalThis.fetch = async (url) => {
     const params = new URL(url, 'http://localhost').searchParams;
@@ -45,7 +49,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     return { ok: true, json: async () => ({ resolution, candles: [{ time: time - step, open: 10, high: 12, low: 9, close: 11 }, { time, open: 10, high: 12, low: 9, close: 11 }], version: `deribit:${resolution}:${now}`, source: 'Deribit BTC-PERPETUAL', as_of: now, first_time: time - step, last_closed_end: now, incomplete_excluded: false, next_before: before ? null : time - step }) };
   };
   globalThis.__chartTest.update = value => updates.push(value);
-  const chartModule = `export const ColorType = {Solid:'solid'}; export const CandlestickSeries = {}; export function createChart() { return {addSeries(){return {setData:globalThis.__chartTest.setData,update:globalThis.__chartTest.update}}, timeScale(){return {subscribeVisibleLogicalRangeChange:globalThis.__chartTest.onRange,unsubscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange:globalThis.__chartTest.getRange,setVisibleLogicalRange:globalThis.__chartTest.setRange}},remove(){}} }`;
+  const chartModule = `export const ColorType = {Solid:'solid'}; export const TickMarkType = {Year:0,Month:1,DayOfMonth:2,Time:3,TimeWithSeconds:4}; export const CandlestickSeries = {}; export function createChart() { return {applyOptions:globalThis.__chartTest.applyOptions,addSeries(){return {setData:globalThis.__chartTest.setData,update:globalThis.__chartTest.update}}, timeScale(){return {subscribeVisibleLogicalRangeChange:globalThis.__chartTest.onRange,unsubscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange:globalThis.__chartTest.getRange,setVisibleLogicalRange:globalThis.__chartTest.setRange}},remove(){}} }`;
   const bundle = await build({ entryPoints: ['src/App.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['react'], plugins: [{ name: 'chart-mock', setup(builder) { builder.onResolve({ filter: /^lightweight-charts$/ }, () => ({ path: 'chart', namespace: 'mock' })); builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: chartModule, loader: 'js' })); } }] });
   const require = createRequire(import.meta.url);
   const Module = require('node:module');
@@ -57,13 +61,26 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => root.render(React.createElement(appModule.exports.default)));
   assert.equal(requests[0].resolution, '1D');
   assert.equal(batches.at(-1).at(-1).time, daily);
-  assert.match(window.document.body.textContent, /BTC-PERPETUAL/);
+  assert.equal(window.document.querySelector('.identity strong').textContent, 'BTC Deribit');
+  const timezoneButton = window.document.querySelector('button[aria-label="Escolher fuso horário"]');
+  await act(async () => timezoneButton.click());
+  assert.equal(window.document.querySelector('dialog').open, true);
+  await act(async () => [...window.document.querySelectorAll('dialog button')].find(button => button.textContent === 'Brasil · Brasília').click());
+  assert.equal(timezoneButton.textContent, 'Brasília');
+  assert.equal(window.document.querySelector('dialog').open, false);
+  const exampleTime = Date.UTC(2025, 0, 1, 1) / 1000;
+  assert.equal(chartOptions.at(-1).timeScale.tickMarkFormatter(exampleTime, 3), '22:00');
+  assert.match(chartOptions.at(-1).localization.timeFormatter(exampleTime), /31\/12\/2024.*22:00/);
+  await act(async () => timezoneButton.click());
+  await act(async () => [...window.document.querySelectorAll('dialog button')].find(button => button.textContent === 'Deribit · UTC').click());
+  assert.equal(chartOptions.at(-1).timeScale.tickMarkFormatter(exampleTime, 3), '01:00');
   await act(async () => sockets[0].onopen());
   await act(async () => sockets[0].onmessage({ data: JSON.stringify({ method: 'subscription', params: { channel: 'chart.trades.BTC-PERPETUAL.1', data: { tick: Math.floor(now / 60) * 60000, open: 11, high: 14, low: 10, close: 13 } } }) }));
   assert.equal(updates.at(-1).close, 13);
   assert.match(window.document.body.textContent, /Ao vivo/);
   const selector = window.document.querySelector('select[aria-label="Período do gráfico"]');
   assert.deepEqual([...selector.options].map(option => option.value), ['15M', '30M', '1H', '2H', '4H', '12H', '1D', '1W']);
+  assert.deepEqual([...selector.options].map(option => option.textContent), ['15m', '30m', '1h', '2h', '4h', '12h', '1d', '1s']);
   selector.value = '1H';
   await act(async () => selector.dispatchEvent(new window.Event('change', { bubbles: true })));
   assert.equal(requests.at(-1).resolution, '1H');
