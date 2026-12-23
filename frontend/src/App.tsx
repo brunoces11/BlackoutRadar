@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
-import BtcChart from './BtcChart';
+import BtcChart, { type DrawingTool } from './BtcChart';
 import { candles, localCandles, DataChanged, type Page, type Resolution } from './api';
 import { mergeMinute, subscribeCandles } from './live';
 
 const stamp = (timestamp: number, timeZone: string) => new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'medium' }).format(new Date(timestamp * 1000));
 
 export default function App() {
+  const [drawingTool, setDrawingTool] = useState<DrawingTool | null>(null);
   const [resolution, setResolution] = useState<Resolution>('1D');
   const [timeZone, setTimeZone] = useState<'UTC' | 'America/Sao_Paulo'>('UTC');
   const timezoneDialog = useRef<HTMLDialogElement>(null);
@@ -141,7 +142,13 @@ export default function App() {
       <span tabIndex={0} className={`connection ${connection}`} title={connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}>{connection === 'live' ? '● Ao vivo · Deribit' : connection === 'waiting' ? '● Conectando à Deribit' : '● Desconectado · tentando reconectar'}</span>
     </header>
     <section className="chart-area">
-      <BtcChart data={data} resolution={resolution} timeZone={timeZone} onOlder={older} />
+      <aside className="drawing-toolbar" aria-label="Ferramentas de desenho">
+        <button type="button" aria-label="Linha de tendência" title="Linha de tendência" aria-pressed={drawingTool === 'trend'} onClick={() => setDrawingTool((current) => current === 'trend' ? null : 'trend')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 20 5"/><circle cx="4" cy="19" r="1.5"/><circle cx="20" cy="5" r="1.5"/></svg></button>
+        <button type="button" aria-label="Suporte e resistência" title="Suporte e resistência" aria-pressed={drawingTool === 'horizontal'} onClick={() => setDrawingTool((current) => current === 'horizontal' ? null : 'horizontal')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="1.5"/></svg></button>
+        <button type="button" aria-label="Retângulo com variação percentual" title="Retângulo com variação percentual" aria-pressed={drawingTool === 'rectangle'} onClick={() => setDrawingTool((current) => current === 'rectangle' ? null : 'rectangle')}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="m9 15 6-6"/><circle cx="9" cy="9" r=".8"/><circle cx="15" cy="15" r=".8"/></svg></button>
+        <button type="button" aria-label="Retração de Fibonacci" title="Retração de Fibonacci" aria-pressed={drawingTool === 'fibonacci'} onClick={() => setDrawingTool((current) => current === 'fibonacci' ? null : 'fibonacci')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M7 9h13M4 12h16M7 15h13M4 19h16"/></svg></button>
+      </aside>
+      <BtcChart data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} />
       {(loading || error) && <div className="overlay" role="status">{loading ? 'Carregando histórico…' : <><span>{error}</span><button onClick={() => setRetry((value) => value + 1)}>Tentar novamente</button></>}</div>}
     </section>
     <dialog ref={timezoneDialog} className="timezone-dialog" aria-labelledby="timezone-title">

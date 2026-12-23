@@ -1,10 +1,29 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CandlestickSeries, ColorType, createChart, TickMarkType, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
 
-type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void };
+export type DrawingTool = 'trend' | 'horizontal' | 'rectangle' | 'fibonacci';
+type Anchor = { time: number; price: number };
+type Drawing = { tool: DrawingTool; first: Anchor; second: Anchor };
+type Projection = { tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
+type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void };
 
-export default function BtcChart({ data, resolution, timeZone, onOlder }: Props) {
+export default function BtcChart({ data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete }: Props) {
   const container = useRef<HTMLDivElement>(null);
+  const toolRef = useRef(drawingTool);
+  const completeRef = useRef(onDrawingComplete);
+  const draft = useRef<Anchor | null>(null);
+  const drawings = useRef<Drawing[]>([]);
+  const dataForDrawings = useRef(data);
+  const [projected, setProjected] = useState<Projection[]>([]);
+  toolRef.current = drawingTool;
+  completeRef.current = onDrawingComplete;
+  dataForDrawings.current = data;
+  useEffect(() => { draft.current = null; }, [drawingTool]);
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape' && toolRef.current) { draft.current = null; completeRef.current(); } };
+    window.addEventListener('keydown', cancel);
+    return () => window.removeEventListener('keydown', cancel);
+  }, []);
   const chartRef = useRef<ReturnType<typeof createChart> | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const onOlderRef = useRef(onOlder);
@@ -30,7 +49,48 @@ export default function BtcChart({ data, resolution, timeZone, onOlder }: Props)
       if (range && range.from < 250) onOlderRef.current();
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+    const onClick: Parameters<typeof chart.subscribeClick>[0] = (event) => {
+      const tool = toolRef.current;
+      if (!tool || !event.point || typeof event.time !== 'number') return;
+      const price = series.coordinateToPrice(event.point.y);
+      if (price === null) return;
+      const anchor = { time: event.time, price };
+      if (tool !== 'horizontal' && !draft.current) { draft.current = anchor; return; }
+      drawings.current.push({ tool, first: draft.current ?? anchor, second: anchor });
+      draft.current = null;
+      completeRef.current();
+    };
+    chart.subscribeClick(onClick);
+    let frame: number;
+    let previousProjection = '';
+    const project = () => {
+      const candles = dataForDrawings.current;
+      const timeCoordinate = (time: number) => {
+        if (candles.length < 2) return null;
+        let low = 0, high = candles.length - 1;
+        while (low < high) { const mid = Math.floor((low + high) / 2); if (candles[mid].time < time) low = mid + 1; else high = mid; }
+        const right = Math.max(1, low), left = right - 1;
+        const logical = left + (time - candles[left].time) / (candles[right].time - candles[left].time);
+        return chart.timeScale().logicalToCoordinate(logical as import('lightweight-charts').Logical);
+      };
+      const next: Projection[] = [];
+      if (drawings.current.length && candles.length > 1) {
+        const { width, height } = chart.paneSize();
+        for (const item of drawings.current) {
+          const x1 = timeCoordinate(item.first.time), x2 = timeCoordinate(item.second.time);
+          const y1 = series.priceToCoordinate(item.first.price), y2 = series.priceToCoordinate(item.second.price);
+          if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+          next.push({ tool: item.tool, x1, y1, x2, y2, width, height, change: item.first.price ? (item.second.price / item.first.price - 1) * 100 : null });
+        }
+      }
+      const serialized = JSON.stringify(next);
+      if (serialized !== previousProjection) { previousProjection = serialized; setProjected(next); }
+      frame = window.requestAnimationFrame(project);
+    };
+    frame = window.requestAnimationFrame(project);
     return () => {
+      window.cancelAnimationFrame(frame);
+      chart.unsubscribeClick(onClick);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       chart.remove();
       chartRef.current = null;
@@ -73,5 +133,16 @@ export default function BtcChart({ data, resolution, timeZone, onOlder }: Props)
     }
   }, [data, resolution]);
 
-  return <div className="chart" ref={container} aria-label="Gráfico de candles BTC perpetual" />;
+  return <div className="chart" aria-label="Gráfico de candles BTC perpetual">
+    <div className="chart-inner" ref={container} />
+    <svg className="drawing-layer" aria-hidden="true">
+      {projected.map((item, index) => <g key={index} stroke="#7db5ff" strokeWidth="1.5" clipPath={`url(#drawing-clip-${index})`}>
+        <clipPath id={`drawing-clip-${index}`}><rect x="0" y="0" width={item.width} height={item.height} /></clipPath>
+        {item.tool === 'trend' && <line x1={item.x1} y1={item.y1} x2={item.x2} y2={item.y2} />}
+        {item.tool === 'horizontal' && <line x1={0} y1={item.y1} x2={item.width} y2={item.y1} />}
+        {item.tool === 'rectangle' && <><rect x={Math.min(item.x1, item.x2)} y={Math.min(item.y1, item.y2)} width={Math.abs(item.x2 - item.x1)} height={Math.abs(item.y2 - item.y1)} fill="#7db5ff" fillOpacity="0.12" /><text x={Math.min(item.x1, item.x2) + 4} y={Math.min(item.y1, item.y2) + 14} stroke="none">{item.change === null ? '—' : `${item.change >= 0 ? '+' : ''}${item.change.toFixed(2)}%`}</text></>}
+        {item.tool === 'fibonacci' && [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1].map(level => { const y = item.y1 + (item.y2 - item.y1) * level; return <g key={level}><line x1={Math.min(item.x1, item.x2)} y1={y} x2={Math.max(item.x1, item.x2)} y2={y} /><text x={Math.min(item.x1, item.x2) + 3} y={y - 3} stroke="none">{(level * 100).toFixed(1)}%</text></g>; })}
+      </g>)}
+    </svg>
+  </div>;
 }
