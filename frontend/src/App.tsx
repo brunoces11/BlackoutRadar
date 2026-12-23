@@ -24,6 +24,22 @@ export default function App() {
   const toolbarDrag = useRef<{ pointerId: number; x: number; y: number; offsetX: number; offsetY: number } | null>(null);
   useEffect(() => { setLineMenuOpen(false); setColorMenuOpen(false); }, [selectedId]);
   const { layout, update: updateLayout, message: layoutMessage, retryLoad } = useLayout();
+  const deleteSelected = useCallback(() => {
+    if (!selectedId) return;
+    updateLayout(current => ({ drawings: current.drawings.filter(item => item.id !== selectedId) }));
+    setSelectedId(null);
+  }, [selectedId, updateLayout]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Delete' || !selectedId || event.repeat || event.isComposing || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || document.body.classList.contains('target-mode-enabled') || document.querySelector('dialog[open]')) return;
+      const target = event.target;
+      if (target instanceof window.Element && (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') || (target instanceof window.HTMLElement && target.isContentEditable))) return;
+      event.preventDefault();
+      deleteSelected();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedId, deleteSelected]);
   const resolution = layout?.resolution ?? '1D';
   const timeZone = layout?.time_zone ?? 'UTC';
   const timezoneDialog = useRef<HTMLDialogElement>(null);
@@ -186,7 +202,7 @@ export default function App() {
             <button type="button" className="drawing-line-trigger" aria-label="Tipo de linha" aria-haspopup="menu" aria-expanded={lineMenuOpen} title="Tipo de linha" onClick={() => { setLineMenuOpen(open => !open); setColorMenuOpen(false); }}><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 6h16"/><path d="M2 12h16" strokeDasharray="3 2"/></svg></button>
             {lineMenuOpen && <div className="drawing-line-options" role="menu" aria-label="Tipos de linha">{lineStyles.map(style => <button key={style.value} type="button" role="menuitemradio" aria-checked={selected.line_style === style.value} aria-label={style.label} title={style.label} onClick={() => { change({ line_style: style.value }); setLineMenuOpen(false); }}><svg viewBox="0 0 64 12" aria-hidden="true"><path d="M3 6h58" strokeDasharray={style.dash}/></svg></button>)}</div>}
           </div>
-          <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={() => { updateLayout(current => ({ drawings: current.drawings.filter(item => item.id !== selectedId) })); setSelectedId(null); }}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
+          <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
       <BtcChart selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={(change) => updateLayout(current => ({ drawings: change(current.drawings) }))} />
