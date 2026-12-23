@@ -53,8 +53,9 @@ class Element {
 
 async function testInteraction() {
   const body = new Element(), expand = new Element(), health = new Element();
-  const countries = Array.from({length: 30}, (_, i) => ({code: i === 0 ? 'BR' : 'US',
-    name: 'País', reference_share: 4.4, current_share: 3.1, variation: i === 20 ? -25 : 5, status: i === 20 ? 'relevant' : 'normal'}));
+  const excluded = ['CN', 'IN', 'AU', 'NZ', 'JP'];
+  const countries = Array.from({length: 30}, (_, i) => ({code: excluded[i] || (i === 5 ? 'BR' : 'US'),
+    name: 'País', reference_share: 4.4, current_share: 3.1, variation: i === 20 ? -25 : 5, status: i < 5 ? 'critical' : i === 20 ? 'relevant' : 'normal'}));
   const elements = {'country-rows': body, 'country-expand': expand, 'country-health': health};
   global.document = {getElementById: id => elements[id], createElement: () => new Element(), createTextNode: text => text};
   global.fetch = async () => ({ok: true, json: async () => ({countries, fresh: true, ready: 30, total: 30, current_hour: '2026-11-29T03:00:00Z'})});
@@ -70,21 +71,28 @@ async function testInteraction() {
     assert.equal(body.children[1].children[3].className, 'country-variation-normal');
     assert.equal(body.children[1].children[3].textContent, '▲ +5,0%');
     expand.listeners.click();
-    assert.equal(body.children.length, 30);
+    assert.equal(body.children.length, 25);
+    assert.ok(body.children.every(row => !excluded.includes(row.children[0].children[2].textContent)));
     assert.equal(expand.attributes['aria-expanded'], 'true');
     expand.listeners.click();
     assert.equal(body.children.length, 10);
     assert.equal(expand.attributes['aria-expanded'], 'false');
-    assert.equal(expand.textContent, 'Expandir para 30 países ▾');
+    assert.equal(expand.textContent, 'Expandir para 25 países ▾');
     assert.match(health.textContent, /Hora de referência:/);
     global.RadarI18n = {english: true};
     init();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(expand.textContent, 'Expand to 30 countries ▾');
+    assert.equal(expand.textContent, 'Expand to 25 countries ▾');
     assert.match(health.textContent, /Reference hour:/);
-    assert.match(health.textContent, /30\/30 countries with complete data/);
+    assert.match(health.textContent, /25\/25 countries with complete data/);
     expand.listeners.click();
     assert.equal(expand.textContent, 'Collapse to 10 countries ▴');
+    countries.splice(15);
+    init();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(body.children.length, 10);
+    assert.equal(expand.disabled, true);
+    assert.match(health.textContent, /10\/10 countries with complete data/);
   } finally { global.setInterval = timer; delete global.RadarI18n; }
 }
 

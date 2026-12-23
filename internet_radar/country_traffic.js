@@ -7,6 +7,7 @@
   const number = new Intl.NumberFormat('pt-BR', {minimumFractionDigits: 1, maximumFractionDigits: 1});
   const names = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['pt-BR'], {type: 'region'}) : null;
   const labels = {normal: 'Normal', relevant: 'Relevante', critical: 'Crítico', unknown: 'Sem dados'};
+  const regionalCountries = new Set(['CN', 'IN', 'AU', 'NZ', 'JP']);
 
   function percentage(value) {
     return Number.isFinite(value) ? `${number.format(value)}%` : '—';
@@ -47,7 +48,7 @@
       return td;
     }
     function render() {
-      const countries = Array.isArray(data?.countries) ? data.countries : [];
+      const countries = Array.isArray(data?.countries) ? data.countries.filter(item => !regionalCountries.has(item.code)) : [];
       const rows = visibleRows(countries, expanded);
       body.replaceChildren();
       for (const [index, item] of rows.entries()) {
@@ -78,14 +79,16 @@
       }
       expand.disabled = countries.length <= 10;
       expand.setAttribute('aria-expanded', String(expanded && countries.length > 10));
-      expand.textContent = english() ? (expanded ? 'Collapse to 10 countries ▴' : 'Expand to 30 countries ▾') :
-        (expanded ? 'Recolher para 10 países ▴' : 'Expandir para 30 países ▾');
+      const expandedCount = countries.length || 30;
+      expand.textContent = english() ? (expanded ? 'Collapse to 10 countries ▴' : `Expand to ${expandedCount} countries ▾`) :
+        (expanded ? 'Recolher para 10 países ▴' : `Expandir para ${expandedCount} países ▾`);
       const timezone = data?.timezone;
       const parts = [data?.fresh ? `${english() ? 'Reference hour' : 'Hora de referência'}: ${dateText(data.current_hour, timezone)}` :
         (english() ? 'Reference hour unavailable or delayed' : 'Hora de referência indisponível ou atrasada')];
       if (data?.reference_start && data?.reference_end) parts.push(`Ranking: ${dateText(data.reference_start, timezone)} ${english() ? 'to' : 'a'} ${dateText(data.reference_end, timezone)}`);
       else if (data?.reference_end) parts.push(`${english() ? '90-day ranking through' : 'Ranking de 90 dias até'} ${dateText(data.reference_end, timezone)}`);
-      parts.push(`${data?.ready || 0}/${data?.total || 30} ${english() ? 'countries with complete data' : 'países com dados completos'}`);
+      const ready = countries.filter(item => item.variation != null && item.current_share != null).length;
+      parts.push(`${ready}/${data?.countries?.length ? countries.length : 30} ${english() ? 'countries with complete data' : 'países com dados completos'}`);
       if (data?.error) parts.push(`${english() ? 'Partial collection' : 'Coleta parcial'}: ${data.error}`);
       health.textContent = parts.join(' · ');
     }
