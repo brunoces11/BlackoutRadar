@@ -138,12 +138,12 @@ export default function App() {
           <option value="1D">1d</option><option value="1W">1s</option>
         </select>
       </div>
+      <span tabIndex={0} className={`connection ${connection}`} title={connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}>{connection === 'live' ? '● Ao vivo · Deribit' : connection === 'waiting' ? '● Conectando à Deribit' : '● Desconectado · tentando reconectar'}</span>
     </header>
     <section className="chart-area">
       <BtcChart data={data} resolution={resolution} timeZone={timeZone} onOlder={older} />
       {(loading || error) && <div className="overlay" role="status">{loading ? 'Carregando histórico…' : <><span>{error}</span><button onClick={() => setRetry((value) => value + 1)}>Tentar novamente</button></>}</div>}
     </section>
-    <footer><span>{connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}</span><span className={`connection ${connection}`}>{connection === 'live' ? '● Ao vivo · Deribit' : connection === 'waiting' ? '● Conectando à Deribit' : '● Desconectado · tentando reconectar'}</span></footer>
     <dialog ref={timezoneDialog} className="timezone-dialog" aria-labelledby="timezone-title">
       <h2 id="timezone-title">Fuso horário</h2>
       <button type="button" aria-pressed={timeZone === 'UTC'} onClick={() => { setTimeZone('UTC'); timezoneDialog.current?.close(); }}>Deribit · UTC</button>

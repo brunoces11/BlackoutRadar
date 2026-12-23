@@ -78,6 +78,10 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => sockets[0].onmessage({ data: JSON.stringify({ method: 'subscription', params: { channel: 'chart.trades.BTC-PERPETUAL.1', data: { tick: Math.floor(now / 60) * 60000, open: 11, high: 14, low: 10, close: 13 } } }) }));
   assert.equal(updates.at(-1).close, 13);
   assert.match(window.document.body.textContent, /Ao vivo/);
+  assert.equal(window.document.querySelector('footer'), null);
+  const connection = window.document.querySelector('header .connection');
+  assert.match(connection.textContent, /Ao vivo · Deribit/);
+  assert.match(connection.title, /^Última atualização recebida: .* UTC$/);
   const selector = window.document.querySelector('select[aria-label="Período do gráfico"]');
   assert.deepEqual([...selector.options].map(option => option.value), ['15M', '30M', '1H', '2H', '4H', '12H', '1D', '1W']);
   assert.deepEqual([...selector.options].map(option => option.textContent), ['15m', '30m', '1h', '2h', '4h', '12h', '1d', '1s']);
@@ -95,6 +99,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   window.setTimeout = fn => { reconnect = fn; return 999; };
   await act(async () => sockets[1].onclose());
   assert.match(window.document.body.textContent, /Desconectado/);
+  assert.match(connection.title, /^Referência: .* UTC$/);
   assert.equal(typeof reconnect, 'function');
   const previousRequests = requests.length;
   await act(async () => { reconnect(); await Promise.resolve(); });
