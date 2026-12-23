@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { CandlestickSeries, ColorType, createChart, CrosshairMode, TickMarkType, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
 import type { Drawing, DrawingTool } from './api';
 
+const priceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+
 type Anchor = { time: number; price: number };
 type Projection = { tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
 type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (drawings: Drawing[]) => void };
@@ -42,7 +44,7 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
       grid: { vertLines: { color: '#151d28' }, horzLines: { color: '#151d28' } },
       rightPriceScale: { borderColor: '#26303d' },
       timeScale: { borderColor: '#26303d', timeVisible: true },
-      localization: { locale: 'pt-BR' },
+      localization: { locale: 'pt-BR', priceFormatter: (price: number) => priceFormatter.format(price) },
     });
     const series = chart.addSeries(CandlestickSeries, { upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350' });
     chartRef.current = chart;
