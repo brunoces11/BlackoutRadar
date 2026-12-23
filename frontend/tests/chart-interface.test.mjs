@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import process from 'node:process';
 import { URL } from 'node:url';
@@ -11,6 +12,9 @@ import { createRoot } from 'react-dom/client';
 test('interface carrega candles, troca período e solicita histórico anterior', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });
   const { window } = dom;
+  const style = window.document.createElement('style');
+  style.textContent = readFileSync('src/styles.css', 'utf8');
+  window.document.head.appendChild(style);
   globalThis.window = window;
   globalThis.document = window.document;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -72,6 +76,10 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(requests[0].resolution, '1D');
   assert.equal(batches.at(-1).at(-1).time, daily);
   assert.equal(window.document.querySelector('.identity strong').textContent, 'BTC Deribit');
+  const drawingLayer = window.document.querySelector('.drawing-layer');
+  assert.ok(Number(window.getComputedStyle(drawingLayer).zIndex) > 2);
+  assert.equal(window.getComputedStyle(drawingLayer).pointerEvents, 'none');
+  assert.equal(window.getComputedStyle(drawingLayer.parentElement).isolation, 'isolate');
   const buttons = [...window.document.querySelectorAll('.drawing-toolbar button')];
   assert.equal(buttons.length, 4);
   for (const [index, button] of buttons.entries()) {
