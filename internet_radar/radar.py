@@ -45,7 +45,7 @@ DAY = timedelta(days=1)
 ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT.parent
 BASE_URL = "https://api.cloudflare.com/client/v4"
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 METHOD_VERSION = "RADAR_CONTINENTS_V1"
 INCIDENCE_HISTORY_DAYS = 365
 STOP = False
@@ -141,7 +141,7 @@ def connect(path: Path) -> sqlite3.Connection:
         );
     """)
     versions = [row[0] for row in conn.execute("SELECT version FROM schema_meta")]
-    if versions and versions not in ([1], [2], [3], [4], [5], [SCHEMA_VERSION]):
+    if versions and versions not in ([1], [2], [3], [4], [5], [6], [SCHEMA_VERSION]):
         raise RuntimeError("Versao de schema desconhecida; banco preservado sem migracao")
     os_monitor.initialize(conn)
     continental_monitor.initialize(conn)
@@ -195,6 +195,7 @@ def connect(path: Path) -> sqlite3.Connection:
             (source,event_key,level,created_at,acknowledged_at)
             SELECT 'outage',outage_id,1,alerted_at,acknowledged_at FROM outage_alerts
             WHERE alerted_at IS NOT NULL ORDER BY alerted_at,rowid""")
+        regional_monitor.migrate_groups(conn)
         PushSettings.initialize(conn)
         web_push.initialize(conn)
         if not versions:
@@ -494,7 +495,7 @@ def pending_notifications(conn: sqlite3.Connection) -> list[dict]:
 
 
 def acknowledge_alerts(conn: sqlite3.Connection, source: str = "outage",
-                       through_id: int | None = None) -> int:
+                       through_id: int | None = None, group_key: str | None = None) -> int:
     if source not in ("outage", "os", "region", "country", "continent", "anomaly", "signal"):
         raise ValueError("Fonte de alerta invalida")
     with conn:
@@ -502,6 +503,13 @@ def acknowledge_alerts(conn: sqlite3.Connection, source: str = "outage",
         through_id = through_id if through_id is not None else 2**63 - 1
         if not 0 <= through_id <= 2**63 - 1:
             raise ValueError("Limite de notificacao invalido")
+        if group_key is not None:
+            if source != "region" or group_key not in (*regional_monitor.GROUPS, "legacy"):
+                raise ValueError("Grupo regional invalido")
+            return conn.execute("""UPDATE alert_notifications SET acknowledged_at=?
+                WHERE source='region' AND acknowledged_at IS NULL AND notification_id<=?
+                AND event_key IN (SELECT CAST(episode_id AS TEXT) FROM regional_episodes WHERE group_key=?)""",
+                (observed, through_id, group_key)).rowcount
         sources = ("country", "continent", "anomaly") if source == "signal" else (source,)
         if "outage" in sources:
             conn.execute("""UPDATE outage_alerts SET acknowledged_at=?
@@ -1016,7 +1024,8 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
             if self.path in ("/api/adm/notifications", "/api/adm/notifications/test"):
                 return self._admin_post()
             if self.path not in ("/api/alerts/acknowledge", "/api/alerts/os/acknowledge",
-                                 "/api/alerts/region/acknowledge", "/api/alerts/signal/acknowledge",
+                                 "/api/alerts/region/acknowledge", "/api/alerts/region/asia_pacific/acknowledge",
+                                 "/api/alerts/region/pacific_islands/acknowledge", "/api/alerts/region/legacy/acknowledge", "/api/alerts/signal/acknowledge",
                                  "/api/alerts/simulate"):
                 return self._error(404, "Nao encontrado")
             if self.headers.get("X-Requested-With") != "internet-radar":
@@ -1038,11 +1047,15 @@ def dashboard_handler(db_path: Path, interval: int, tz_name: str,
                         payload = {"id": item["id"], "alerts": alert_counts(conn)}
                     else:
                         source = ("os" if self.path == "/api/alerts/os/acknowledge" else
-                                  "region" if self.path == "/api/alerts/region/acknowledge" else
+                                  "region" if self.path.startswith("/api/alerts/region/") else
                                   "signal" if self.path == "/api/alerts/signal/acknowledge" else "outage")
                         through = self.headers.get("X-Alert-Through")
+                        group = self.path.split("/")[4] if self.path in (
+                            "/api/alerts/region/asia_pacific/acknowledge",
+                            "/api/alerts/region/pacific_islands/acknowledge", "/api/alerts/region/legacy/acknowledge") else (
+                            "asia_pacific" if source == "region" else None)
                         acknowledged = acknowledge_alerts(conn, source,
-                            int(through) if through is not None else None)
+                            int(through) if through is not None else None, group)
                         payload = {"acknowledged": acknowledged}
                 if self.path == "/api/alerts/simulate":
                     if sound is not None:

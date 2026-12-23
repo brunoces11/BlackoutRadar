@@ -92,6 +92,8 @@
     'Variação de tráfego por país em requisições HTTP': 'HTTP request traffic variation by country', 'Ajuda sobre variação de tráfego por país': 'Help with traffic variation by country',
     'Radar regional · Ásia-Pacífico': 'Asia-Pacific regional radar',
     'Ilhas Remotas Pacífico': 'Remote Pacific Islands',
+    'Reconhecer alertas das ilhas': 'Acknowledge island alerts',
+    'Alerta coletivo quando três ou mais ilhas estiverem em desvio no mesmo intervalo.': 'A collective alert is raised when three or more islands deviate in the same interval.',
     'China · Índia · Austrália · Nova Zelândia · Japão': 'China · India · Australia · New Zealand · Japan',
     'Guam · Fiji · Nova Caledônia · Ilhas Salomão · Samoa · Kiribati': 'Guam · Fiji · New Caledonia · Solomon Islands · Samoa · Kiribati',
     'A coleta e os alertas regionais são compartilhados com o card Ásia-Pacífico.': 'Regional data collection and alerts are shared with the Asia-Pacific card.',

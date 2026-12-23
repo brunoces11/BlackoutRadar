@@ -51,11 +51,14 @@
   function init() {
     const body = document.getElementById('regional-rows');
     const islandsBody = document.getElementById('pacific-islands-rows');
-    const islandCodes = new Set(['GU', 'FJ', 'NC', 'SB', 'WS', 'KI']);
+    const islandsAlert = document.getElementById('islands-alert');
+    const islandsHealth = document.getElementById('islands-health');
+    const islandsAck = document.getElementById('islands-ack');
     const alert = document.getElementById('regional-alert');
     const health = document.getElementById('regional-health');
     const acknowledge = document.getElementById('regional-ack');
-    if (!body || !islandsBody || !alert || !health || !acknowledge) return;
+    const legacyAck = document.getElementById('regional-legacy-ack');
+    if (!body || !islandsBody || !alert || !health || !acknowledge || !islandsAlert || !islandsHealth || !islandsAck) return;
     const english = () => globalThis.RadarI18n?.english === true;
     const label = state => (english() ? englishLabels : labels)[state] || labels.unknown;
     const pct = value => Number.isFinite(value) ? `${format(value)}%` : '—';
@@ -103,7 +106,7 @@
         statusText.textContent = label(state);
         statusContent.append(dot, statusText);
         signal.append(statusContent);
-        (islandCodes.has(location.code) ? islandsBody : body).append(row);
+        (location.group_key === 'pacific_islands' ? islandsBody : body).append(row);
       }
       for (const targetBody of [body, islandsBody]) {
         if (targetBody.children.length) continue;
@@ -111,36 +114,44 @@
           english() ? 'Waiting for regional source data.' : 'Aguardando dados das fontes regionais.', 'muted');
         td.colSpan = 5; targetBody.append(row);
       }
-      const episode = data?.episode;
-      if (episode) {
-        const targetCount = episode.targets?.length || 0;
-        alert.dataset.level = episode.level === 2 ? 'critical' : 'relevant';
-        alert.textContent = (english() ? `Two-location alert active in ${targetCount} locations · ${episode.targets.join(', ')}` :
-          `Alerta coletivo ativo em ${targetCount} localidades · ${episode.targets.join(', ')}`);
-      } else {
-        const localStates = locations.map(locationState);
-        const signaled = localStates.filter(state => state === 'relevant' || state === 'critical').length;
-        alert.dataset.level = localStates.includes('critical') ? 'critical' : signaled ? 'relevant' : 'normal';
-        alert.textContent = signaled
-          ? (english() ? `Individual alert active in ${signaled} locations; the two-location threshold is not active.` :
-            `Alerta individual ativo em ${signaled} localidades; limiar de duas localidades não atingido.`)
-          : (english() ? 'No active regional interruption.' : 'Sem interrupção regional ativa.');
+      const asia = data?.groups?.asia_pacific;
+      const islands = data?.groups?.pacific_islands;
+      if (!asia || !islands) throw new Error('Regional group status unavailable');
+      const asiaStates = locations.filter(item => item.group_key === 'asia_pacific').map(locationState);
+      const signaled = asiaStates.filter(state => state === 'relevant' || state === 'critical').length;
+      alert.dataset.level = asia.episode ? 'critical' : asiaStates.includes('critical') ? 'critical' : signaled ? 'relevant' : 'normal';
+      alert.textContent = asia.episode
+        ? (english() ? `Regional alert active · ${asia.episode.targets.join(', ')}` : `Alerta regional ativo · ${asia.episode.targets.join(', ')}`)
+        : signaled ? (english() ? `Individual deviations: ${signaled}` : `Desvios individuais: ${signaled}`)
+        : (english() ? 'No active regional interruption.' : 'Sem interrupção regional ativa.');
+      const count = islands.affected?.length || 0;
+      islandsAlert.dataset.level = islands.episode ? 'critical' : 'normal';
+      islandsAlert.textContent = islands.evaluation === 'unknown'
+        ? (english() ? `Incomplete data · ${count} confirmed islands in deviation` : `Dados incompletos · ${count} ilhas com desvio confirmado`)
+        : islands.episode
+        ? (english() ? `Islands alert active · ${count} islands in deviation` : `Alerta das ilhas ativo · ${count} ilhas em desvio`)
+        : (english() ? `${count} of 3 islands in deviation` : `${count} de 3 ilhas em desvio`);
+      const groupHealth = group => {
+        const parts = [`${english() ? 'Coverage' : 'Cobertura'}: ${group.ready}/${group.targets}`,
+          `${english() ? 'Reference' : 'Referência'}: ${dateText(group.reference_at, data?.timezone)}`,
+          `${english() ? 'Source update' : 'Atualização da fonte'}: ${dateText(data?.last_updated_at, data?.timezone)}`];
+        if (Number.isFinite(data?.source_age_minutes)) parts.push(`${english() ? 'Oldest source age' : 'Atraso da fonte mais antiga'}: ${data.source_age_minutes} min`);
+        const errors = Object.keys(data?.errors || {}).length;
+        if (errors) parts.push(`${english() ? 'Partial data' : 'Dados parciais'}: ${errors}`);
+        return parts.join(' · ');
+      };
+      health.textContent = groupHealth(asia);
+      islandsHealth.textContent = groupHealth(islands);
+      for (const [button, group] of [[acknowledge, asia], [islandsAck, islands]]) {
+        button.disabled = !(group.alerts.pending > 0);
+        button.textContent = english() ? `Acknowledge alerts (${group.alerts.pending})` : `Reconhecer alertas (${group.alerts.pending})`;
       }
-      const parts = [
-        `${english() ? 'Coverage' : 'Cobertura'}: ${data?.ready || 0}/${data?.targets || 11} ${english() ? `locations with all ${data?.feeds || 2} feeds` : `localidades com todas as ${data?.feeds || 2} fontes`}`,
-        `${english() ? 'Reference' : 'Referência'}: ${dateText(data?.reference_at, data?.timezone)}`,
-        `${english() ? 'Source update' : 'Atualização da fonte'}: ${dateText(data?.last_updated_at, data?.timezone)}`,
-      ];
-      if (Number.isFinite(data?.source_age_minutes)) {
-        parts.push(`${english() ? 'Oldest source age' : 'Atraso da fonte mais antiga'}: ${data.source_age_minutes} min`);
+      if (legacyAck) {
+        const pending = data?.legacy_alerts?.pending || 0;
+        legacyAck.hidden = !pending;
+        legacyAck.disabled = !pending;
+        legacyAck.textContent = english() ? `Acknowledge legacy regional alerts (${pending})` : `Reconhecer alertas regionais antigos (${pending})`;
       }
-      const errors = Object.keys(data?.errors || {}).length;
-      if (errors) parts.push(`${english() ? 'Partial data' : 'Dados parciais'}: ${errors}`);
-      health.textContent = parts.join(' · ');
-      acknowledge.disabled = !(data?.alerts?.pending > 0);
-      acknowledge.textContent = english()
-        ? `Acknowledge regional alerts (${data?.alerts?.pending || 0})`
-        : `Reconhecer alertas regionais (${data?.alerts?.pending || 0})`;
     }
 
     async function load() {
@@ -152,22 +163,44 @@
         data = await response.json(); render();
       } catch (error) {
         alert.dataset.level = 'normal';
+        islandsAlert.dataset.level = 'normal';
+        islandsAlert.textContent = english() ? 'Regional monitor could not be updated.' : 'Não foi possível atualizar o monitor regional.';
+        islandsHealth.textContent = english() ? 'Waiting for the next update' : 'Aguardando atualização';
         alert.textContent = english() ? 'Regional monitor could not be updated.' : 'Não foi possível atualizar o monitor regional.';
         health.textContent = `${english() ? 'Waiting for the next update' : 'Aguardando atualização'}: ${error.message}`;
       } finally { loading = false; }
     }
 
-    acknowledge.addEventListener('click', async () => {
-      acknowledge.disabled = true;
+    for (const [button, group, targetHealth] of [[acknowledge, 'asia_pacific', health], [islandsAck, 'pacific_islands', islandsHealth]]) {
+      button.addEventListener('click', async () => {
+        const through = data?.groups?.[group]?.alerts?.through_id;
+        if (!Number.isInteger(through)) return;
+        button.disabled = true;
+        try {
+          const response = await fetch(`/api/alerts/region/${group}/acknowledge`, {
+            method: 'POST', headers: {'X-Requested-With': 'internet-radar', 'X-Alert-Through': String(through)}, cache: 'no-store'
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          await load();
+        } catch (error) {
+          targetHealth.textContent = `${english() ? 'Could not acknowledge alerts' : 'Falha ao reconhecer alertas'}: ${error.message}`;
+          button.disabled = false;
+        }
+      });
+    }
+    if (legacyAck) legacyAck.addEventListener('click', async () => {
+      const through = data?.legacy_alerts?.through_id;
+      if (!Number.isInteger(through)) return;
+      legacyAck.disabled = true;
       try {
-        const response = await fetch('/api/alerts/region/acknowledge', {
-          method: 'POST', headers: {'X-Requested-With': 'internet-radar'}, cache: 'no-store'
+        const response = await fetch('/api/alerts/region/legacy/acknowledge', {
+          method: 'POST', headers: {'X-Requested-With': 'internet-radar', 'X-Alert-Through': String(through)}, cache: 'no-store'
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         await load();
       } catch (error) {
         health.textContent = `${english() ? 'Could not acknowledge alerts' : 'Falha ao reconhecer alertas'}: ${error.message}`;
-        acknowledge.disabled = false;
+        legacyAck.disabled = false;
       }
     });
     load(); setInterval(load, 60000);

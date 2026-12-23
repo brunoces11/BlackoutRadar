@@ -42,6 +42,9 @@ TARGETS = (
 )
 TARGET_CODES = tuple(target["code"] for target in TARGETS)
 FALLBACK_CODES = ("WS", "KI")
+GROUPS = {"asia_pacific": ("CN", "IN", "AU", "NZ", "JP"),
+          "pacific_islands": ("GU", "FJ", "NC", "SB", "WS", "KI")}
+
 
 
 def initialize(conn):
@@ -81,6 +84,37 @@ def initialize(conn):
     episode_columns = {row[1] for row in conn.execute("PRAGMA table_info(regional_episodes)")}
     if "alert_type" not in episode_columns:
         conn.execute("ALTER TABLE regional_episodes ADD COLUMN alert_type TEXT NOT NULL DEFAULT 'regional'")
+
+
+
+def migrate_groups(conn):
+    """Migrate legacy regional state without deleting alerts or changing their IDs."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(regional_episodes)")}
+    if "group_key" in columns:
+        return
+    conn.execute("ALTER TABLE regional_episodes ADD COLUMN group_key TEXT")
+    conn.execute("""CREATE TABLE regional_group_state (
+        group_key TEXT PRIMARY KEY, active_episode_id INTEGER, last_evaluated_at TEXT,
+        evaluation TEXT NOT NULL DEFAULT 'unknown', targets_json TEXT NOT NULL DEFAULT '[]')""")
+    legacy = conn.execute("SELECT * FROM regional_alert_state WHERE id=1").fetchone()
+    for row in conn.execute("SELECT episode_id,targets_json,ended_at FROM regional_episodes").fetchall():
+        targets = set(json.loads(row["targets_json"]))
+        group = ("asia_pacific" if targets and targets <= set(GROUPS["asia_pacific"]) else
+                 "pacific_islands" if targets and targets <= set(GROUPS["pacific_islands"]) else "legacy")
+        conn.execute("UPDATE regional_episodes SET group_key=? WHERE episode_id=?", (group, row["episode_id"]))
+        if group != "asia_pacific" and row["ended_at"] is None:
+            conn.execute("UPDATE regional_episodes SET ended_at=last_seen_at WHERE episode_id=?", (row["episode_id"],))
+    for code in GROUPS["pacific_islands"]:
+        conn.execute("UPDATE regional_location_alert_state SET active_episode_id=NULL,current_status='normal',clear_streak=0 WHERE location=?", (code,))
+    asia_episode = legacy["active_episode_id"] if legacy else None
+    if asia_episode is not None:
+        episode = conn.execute("SELECT group_key,ended_at FROM regional_episodes WHERE episode_id=?", (asia_episode,)).fetchone()
+        if not episode or episode["group_key"] != "asia_pacific" or episode["ended_at"] is not None:
+            asia_episode = None
+    for group in GROUPS:
+        conn.execute("INSERT INTO regional_group_state(group_key,active_episode_id,last_evaluated_at) VALUES (?,?,?)",
+                     (group, asia_episode if group == "asia_pacific" else None,
+                      legacy["last_evaluated_at"] if legacy else None))
 
 
 def group_parameters(source):
@@ -360,11 +394,14 @@ def _save_samples(conn, source, code, analysis):
 
 def _stored_bgp_metrics(conn, now):
     collection = conn.execute("SELECT * FROM regional_collection WHERE source='bgp'").fetchone()
-    if (not collection or collection["error"] or not collection["source_updated_at"]
+    if (not collection or not collection["source_updated_at"]
             or now - date(collection["source_updated_at"]) > MAX_AGE):
         return {}
     metrics = {}
+    failed = set(json.loads(collection["params_json"] or "{}").get("failed", []))
     for target in TARGETS:
+        if target["code"] in failed:
+            continue
         rows = conn.execute("""SELECT bucket_at,status,value,baseline,score,delta_pct,drop_pct,
             relevant_drop,critical_drop,source_updated_at FROM regional_samples
             WHERE source='bgp' AND location=? ORDER BY bucket_at DESC LIMIT ?""",
@@ -383,7 +420,7 @@ def _collect_bgp(conn, now, fetcher):
         return _stored_bgp_metrics(conn, now), 0
 
     requested_start = now - timedelta(days=HISTORY_DAYS)
-    analyses, updated_times, latest_times, errors = {}, [], [], []
+    analyses, updated_times, latest_times, errors, failed = {}, [], [], [], []
     for target in TARGETS:
         code = target["code"]
         try:
@@ -396,9 +433,10 @@ def _collect_bgp(conn, now, fetcher):
                 latest_times.append(analysis["latest"])
         except (OSError, ValueError, TypeError, KeyError) as exc:
             errors.append(f"{code}: {exc}")
+            failed.append(code)
 
     params = json.dumps({"resolution": "5m", "history_days": HISTORY_DAYS,
-                         "locations": list(TARGET_CODES), "requests": len(TARGETS)})
+                         "locations": list(TARGET_CODES), "requests": len(TARGETS), "failed": failed})
     error = "; ".join(errors) or None
     with conn:
         for code, analysis in analyses.items():
@@ -412,17 +450,17 @@ def _collect_bgp(conn, now, fetcher):
             (stamp(now), stamp(now) if updated_times else None,
              stamp(min(updated_times)) if updated_times else None,
              stamp(min(latest_times)) if latest_times else None, params, error))
-    return ({} if error else _stored_bgp_metrics(conn, now)), len(TARGETS)
+    return _stored_bgp_metrics(conn, now), len(TARGETS)
 
 
-def _evaluate_alert(conn, bucket, metrics):
-    state = conn.execute("SELECT * FROM regional_alert_state WHERE id=1").fetchone()
+def _evaluate_asia(conn, bucket, metrics):
+    state = conn.execute("SELECT * FROM regional_group_state WHERE group_key='asia_pacific'").fetchone()
     bucket_text = stamp(bucket)
     if state["last_evaluated_at"] and bucket_text <= state["last_evaluated_at"]:
         return []
     created = []
     active_sources = set()
-    for code in TARGET_CODES:
+    for code in GROUPS["asia_pacific"]:
         current = {}
         for source in REGIONAL_SOURCES:
             analysis = metrics.get((source, code), {})
@@ -456,6 +494,7 @@ def _evaluate_alert(conn, bucket, metrics):
                     VALUES (?,?,?,?,?,'location')""",
                     (bucket_text, bucket_text, level, json.dumps([code]),
                      json.dumps(sorted(sources)))).lastrowid
+                conn.execute("UPDATE regional_episodes SET group_key='asia_pacific' WHERE episode_id=?", (active_episode_id,))
                 notification = conn.execute("""INSERT INTO alert_notifications
                     (source,event_key,level,created_at) VALUES ('region',?,?,?)""",
                     (str(active_episode_id), level, bucket_text)).lastrowid
@@ -498,59 +537,120 @@ def _evaluate_alert(conn, bucket, metrics):
     window_start = stamp(bucket - REGIONAL_ALERT_WINDOW)
     recent_targets, recent_sources = set(), set()
     recent_rows = conn.execute("""SELECT targets_json,sources_json FROM regional_episodes
-        WHERE alert_type='location' AND started_at>=? AND started_at<=?""",
+        WHERE alert_type='location' AND group_key='asia_pacific' AND started_at>=? AND started_at<=?""",
         (window_start, bucket_text)).fetchall()
     for row in recent_rows:
         recent_targets.update(json.loads(row["targets_json"]))
         recent_sources.update(json.loads(row["sources_json"]))
     current_active = {row["location"] for row in conn.execute("""SELECT location
-        FROM regional_location_alert_state WHERE active_episode_id IS NOT NULL""")}
+        FROM regional_location_alert_state WHERE active_episode_id IS NOT NULL""") if row["location"] in GROUPS["asia_pacific"]}
     target_count_met = len(recent_targets) >= 2 or len(current_active) >= 2
     targets = recent_targets | current_active
     sources = recent_sources | active_sources
-    with conn:
-        episode_id = state["active_episode_id"]
-        if episode_id is not None:
-            active_episode = conn.execute("SELECT alert_type FROM regional_episodes WHERE episode_id=?",
-                                          (episode_id,)).fetchone()
-            if active_episode and active_episode["alert_type"] != "threshold":
-                conn.execute("UPDATE regional_episodes SET ended_at=? WHERE episode_id=? AND ended_at IS NULL",
-                             (bucket_text, episode_id))
-                episode_id = None
-            if episode_id is None:
-                conn.execute("UPDATE regional_alert_state SET active_episode_id=NULL WHERE id=1")
-        if target_count_met:
-            if episode_id is None:
-                episode_id = conn.execute("""INSERT INTO regional_episodes
-                    (started_at,last_seen_at,level,targets_json,sources_json,alert_type)
-                    VALUES (?,?,?,?,?,'threshold')""", (bucket_text, bucket_text, 2,
-                    json.dumps(sorted(targets)), json.dumps(sorted(sources)))).lastrowid
-                notification = conn.execute("""INSERT INTO alert_notifications
-                    (source,event_key,level,created_at) VALUES ('region',?,?,?)""",
-                    (str(episode_id), 2, bucket_text)).lastrowid
-                created.append(notification)
-                conn.execute("UPDATE regional_alert_state SET active_episode_id=?,last_evaluated_at=?,clear_streak=0 WHERE id=1",
-                             (episode_id, bucket_text))
-            else:
-                episode = conn.execute("SELECT * FROM regional_episodes WHERE episode_id=?",
-                                        (episode_id,)).fetchone()
-                old_targets = set(json.loads(episode["targets_json"]))
-                old_sources = set(json.loads(episode["sources_json"]))
-                conn.execute("""UPDATE regional_episodes SET last_seen_at=?,level=?,
-                    targets_json=?,sources_json=?,alert_type='threshold' WHERE episode_id=?""",
-                    (bucket_text, 2, json.dumps(sorted(old_targets | targets)),
-                     json.dumps(sorted(old_sources | sources)), episode_id))
-                conn.execute("UPDATE regional_alert_state SET last_evaluated_at=?,clear_streak=0 WHERE id=1",
-                             (bucket_text,))
-        elif episode_id is not None:
+    episode_id = state["active_episode_id"]
+    if episode_id is not None:
+        active_episode = conn.execute("SELECT alert_type FROM regional_episodes WHERE episode_id=?",
+                                      (episode_id,)).fetchone()
+        if active_episode and active_episode["alert_type"] != "threshold":
             conn.execute("UPDATE regional_episodes SET ended_at=? WHERE episode_id=? AND ended_at IS NULL",
                          (bucket_text, episode_id))
-            conn.execute("UPDATE regional_alert_state SET active_episode_id=NULL,last_evaluated_at=?,clear_streak=0 WHERE id=1",
-                         (bucket_text,))
+            episode_id = None
+        if episode_id is None:
+            conn.execute("UPDATE regional_group_state SET active_episode_id=NULL WHERE group_key='asia_pacific'")
+    if target_count_met:
+        if episode_id is None:
+            episode_id = conn.execute("""INSERT INTO regional_episodes
+                (started_at,last_seen_at,level,targets_json,sources_json,alert_type)
+                VALUES (?,?,?,?,?,'threshold')""", (bucket_text, bucket_text, 2,
+                json.dumps(sorted(targets)), json.dumps(sorted(sources)))).lastrowid
+            conn.execute("UPDATE regional_episodes SET group_key='asia_pacific' WHERE episode_id=?", (episode_id,))
+            notification = conn.execute("""INSERT INTO alert_notifications
+                (source,event_key,level,created_at) VALUES ('region',?,?,?)""",
+                (str(episode_id), 2, bucket_text)).lastrowid
+            created.append(notification)
+            conn.execute("UPDATE regional_group_state SET active_episode_id=?,last_evaluated_at=? WHERE group_key='asia_pacific'",
+                         (episode_id, bucket_text))
         else:
-            conn.execute("UPDATE regional_alert_state SET last_evaluated_at=?,clear_streak=0 WHERE id=1",
+            episode = conn.execute("SELECT * FROM regional_episodes WHERE episode_id=?",
+                                    (episode_id,)).fetchone()
+            old_targets = set(json.loads(episode["targets_json"]))
+            old_sources = set(json.loads(episode["sources_json"]))
+            conn.execute("""UPDATE regional_episodes SET last_seen_at=?,level=?,
+                targets_json=?,sources_json=?,alert_type='threshold' WHERE episode_id=?""",
+                (bucket_text, 2, json.dumps(sorted(old_targets | targets)),
+                 json.dumps(sorted(old_sources | sources)), episode_id))
+            conn.execute("UPDATE regional_group_state SET last_evaluated_at=? WHERE group_key='asia_pacific'",
                          (bucket_text,))
+    elif episode_id is not None:
+        conn.execute("UPDATE regional_episodes SET ended_at=? WHERE episode_id=? AND ended_at IS NULL",
+                     (bucket_text, episode_id))
+        conn.execute("UPDATE regional_group_state SET active_episode_id=NULL,last_evaluated_at=? WHERE group_key='asia_pacific'",
+                     (bucket_text,))
+    else:
+        conn.execute("UPDATE regional_group_state SET last_evaluated_at=? WHERE group_key='asia_pacific'",
+                     (bucket_text,))
     return created
+
+
+
+def _evaluate_islands(conn, bucket, metrics):
+    state = conn.execute("SELECT * FROM regional_group_state WHERE group_key='pacific_islands'").fetchone()
+    when = stamp(bucket)
+    if state["last_evaluated_at"] and when <= state["last_evaluated_at"]:
+        return []
+    affected, unknown, sources = [], 0, set()
+    for code in GROUPS["pacific_islands"]:
+        observed = {}
+        for source in REGIONAL_SOURCES:
+            analysis = metrics.get((source, code), {})
+            samples = analysis.get("samples", [])
+            if analysis.get("latest") == bucket:
+                observed[source] = next((row for row in reversed(samples) if row["bucket_at"] == when), None)
+            else:
+                observed[source] = None
+        abnormal = {source for source, sample in observed.items()
+                    if sample and sample["status"] in ("relevant", "critical")}
+        if abnormal:
+            affected.append(code)
+            sources.update(abnormal)
+        elif any(not sample or sample["status"] not in ("normal", "relevant", "critical") for sample in observed.values()):
+            unknown += 1
+    count = len(affected)
+    evaluation = "active" if count >= 3 else "normal" if count + unknown < 3 else "unknown"
+    episode = state["active_episode_id"]
+    created = []
+    if evaluation == "active":
+        if episode is None:
+            episode = conn.execute("""INSERT INTO regional_episodes
+                (started_at,last_seen_at,level,targets_json,sources_json,alert_type,group_key)
+                VALUES (?,?,?,?,?,'islands_threshold','pacific_islands')""",
+                (when, when, 2, json.dumps(affected), json.dumps(sorted(sources)))).lastrowid
+            created.append(conn.execute("""INSERT INTO alert_notifications(source,event_key,level,created_at)
+                VALUES ('region',?,2,?)""", (str(episode), when)).lastrowid)
+        else:
+            old = conn.execute("SELECT targets_json,sources_json FROM regional_episodes WHERE episode_id=?", (episode,)).fetchone()
+            conn.execute("UPDATE regional_episodes SET last_seen_at=?,targets_json=?,sources_json=? WHERE episode_id=?",
+                (when, json.dumps(sorted(set(json.loads(old["targets_json"])) | set(affected))),
+                 json.dumps(sorted(set(json.loads(old["sources_json"])) | sources)), episode))
+    elif episode is not None:
+        conn.execute("UPDATE regional_episodes SET ended_at=? WHERE episode_id=? AND ended_at IS NULL", (when, episode))
+        episode = None
+    conn.execute("""UPDATE regional_group_state SET active_episode_id=?,last_evaluated_at=?,evaluation=?,targets_json=?
+        WHERE group_key='pacific_islands'""", (episode, when, evaluation, json.dumps(affected)))
+    return created
+
+
+def _evaluate_alert(conn, bucket, metrics):
+    # Savepoints protect both group evaluations, including notifications and cursors.
+    conn.execute("SAVEPOINT regional_evaluation")
+    try:
+        result = _evaluate_asia(conn, bucket, metrics) + _evaluate_islands(conn, bucket, metrics)
+        conn.execute("RELEASE SAVEPOINT regional_evaluation")
+        return result
+    except Exception:
+        conn.execute("ROLLBACK TO SAVEPOINT regional_evaluation")
+        conn.execute("RELEASE SAVEPOINT regional_evaluation")
+        raise
 
 
 def collect(client, now, request_error=RuntimeError, bgp_fetcher=None):
@@ -572,10 +672,10 @@ def collect(client, now, request_error=RuntimeError, bgp_fetcher=None):
         try:
             result = client.get(endpoint, group_parameters(source))
             series, updated, date_range = parse_group(result, source)
-            collected[source] = {"series": series, "updated": updated, "range": date_range}
+            collected[source] = {"series": series, "updated": updated, "updates": {code: updated for code in series}, "range": date_range}
         except (ValueError, request_error) as exc:
             errors[source] = str(exc)
-            collected[source] = {"series": {}, "updated": None, "range": None}
+            collected[source] = {"series": {}, "updated": None, "updates": {}, "range": None}
     if all(collected[source]["updated"] is not None for source in SOURCES) and budget - client.used >= 4:
         for source in SOURCES:
             for code in FALLBACK_CODES:
@@ -585,51 +685,23 @@ def collect(client, now, request_error=RuntimeError, bgp_fetcher=None):
                     result = client.get(f"/radar/{source}/timeseries", direct_parameters(source, code))
                     series, updated, date_range = parse_direct(result, source, code)
                     collected[source]["series"][code] = series
-                    collected[source]["updated"] = min(collected[source]["updated"], updated)
+                    collected[source]["updates"][code] = updated
                     collected[source]["range"] = date_range
                 except (ValueError, request_error) as exc:
                     errors[f"{source}:{code}"] = str(exc)
-    available = {source: item for source, item in collected.items() if item["updated"] is not None}
-    latest_by_source = {
-        source: max((t for series in item["series"].values() for t in series
-                     if t + UTC_INTERVAL <= item["updated"]), default=None)
-        for source, item in available.items()
-    }
-    shared_latest = (min(latest_by_source.values())
-                     if len(latest_by_source) == len(SOURCES)
-                     and all(latest_by_source.values()) else None)
     metrics = {}
     with conn:
         for source, item in collected.items():
-            latest_for_source = max((t for series in item["series"].values() for t in series
-                                     if item["updated"] is not None and t + UTC_INTERVAL <= item["updated"]),
-                                    default=None)
-            source_metrics = {}
-            for target in TARGETS:
-                code = target["code"]
+            for code in TARGET_CODES:
                 series = item["series"].get(code, {})
-                if series and item["updated"]:
-                    analysis = analyze(series, item["updated"], now)
-                elif item["updated"] and latest_for_source:
-                    analysis = {"latest": latest_for_source, "fresh": False, "error": errors.get(
-                        f"{source}:{code}", f"{code}: série omitida"), "samples": [{
-                            "bucket_at": stamp(latest_for_source), "value": None, "baseline": None,
-                            "score": None, "delta_pct": None, "drop_pct": None,
-                            "relevant_drop": None, "critical_drop": None, "status": "unknown",
-                            "source_updated_at": stamp(item["updated"])}]}
-                else:
-                    analysis = {"latest": None, "samples": [], "fresh": False,
-                                "error": errors.get(source, "Sem dados")}
-                if shared_latest is not None and series and item["updated"]:
-                    clipped = {t: value for t, value in series.items() if t <= shared_latest}
-                    analysis = analyze(clipped, min(item["updated"], shared_latest + UTC_INTERVAL), now)
-                source_metrics[code] = analysis
+                updated = item["updates"].get(code)
+                analysis = analyze(series, updated, now) if series and updated else {"latest": None, "samples": [], "fresh": False}
+                metrics[(source, code)] = analysis
                 _save_samples(conn, source, code, analysis)
-            metrics.update({(source, code): analysis for code, analysis in source_metrics.items()})
             missing = [code for code in TARGET_CODES if code not in item["series"]]
             detail = [errors[source]] if source in errors else []
             detail.extend(errors.get(f"{source}:{code}", f"{code}: série omitida") for code in missing)
-            params = group_parameters(source)
+            latest = [m["latest"] for (src, _), m in metrics.items() if src == source and m.get("latest")]
             conn.execute("""INSERT INTO regional_collection
                 (source,attempted_at,retrieved_at,source_updated_at,last_bucket,params_json,error)
                 VALUES (?,?,?,?,?,?,?) ON CONFLICT(source) DO UPDATE SET
@@ -638,41 +710,31 @@ def collect(client, now, request_error=RuntimeError, bgp_fetcher=None):
                 params_json=excluded.params_json,error=excluded.error""",
                 (source, stamp(now), stamp(now) if item["updated"] else None,
                  stamp(item["updated"]) if item["updated"] else None,
-                 stamp(latest_for_source) if latest_for_source else None,
-                 json.dumps(params), "; ".join(detail) or None))
-        conn.execute("DELETE FROM regional_samples WHERE bucket_at < ?",
-                     (stamp(now - timedelta(days=HISTORY_DAYS + 2)),))
+                 stamp(max(latest)) if latest else None, json.dumps(group_parameters(source)), "; ".join(detail) or None))
+        conn.execute("DELETE FROM regional_samples WHERE bucket_at < ?", (stamp(now - timedelta(days=HISTORY_DAYS + 2)),))
     if bgp_fetcher is not None:
         bgp_metrics, external_requests = _collect_bgp(conn, now, bgp_fetcher)
         client.external_used = getattr(client, "external_used", 0) + external_requests
-        latest = [analysis["latest"] for analysis in bgp_metrics.values() if analysis.get("latest")]
-        if len(bgp_metrics) == len(TARGETS) and latest:
-            shared_bgp = min(latest)
-            shared_latest = min(shared_latest, shared_bgp) if shared_latest else shared_bgp
-            metrics.update(bgp_metrics)
-            bucket_text = stamp(shared_latest)
-            for source, item in collected.items():
-                if item["updated"] is None:
-                    continue
-                for target in TARGETS:
-                    code = target["code"]
-                    series = item["series"].get(code, {})
-                    clipped = {t: value for t, value in series.items() if t <= shared_latest}
-                    if not clipped:
-                        metrics[(source, code)] = {}
-                        continue
-                    analysis = analyze(clipped, min(item["updated"], shared_latest + UTC_INTERVAL), now)
-                    metrics[(source, code)] = analysis
-                    _save_samples(conn, source, code, analysis)
-            for code in TARGET_CODES:
-                analysis = metrics.get(("bgp", code), {})
-                aligned = [row for row in analysis.get("samples", [])
-                           if row["bucket_at"] <= bucket_text]
-                metrics[("bgp", code)] = ({"latest": date(aligned[-1]["bucket_at"]),
-                                           "samples": aligned} if aligned else {})
-    if shared_latest is None or now - (shared_latest + UTC_INTERVAL) > MAX_AGE:
-        return []
-    return _evaluate_alert(conn, shared_latest, metrics)
+        metrics.update(bgp_metrics)
+    result = []
+    for group, codes in GROUPS.items():
+        # Use newest valid interval independently; older or missing samples remain unknown.
+        latest = [m["latest"] for (source, code), m in metrics.items()
+                  if code in codes and m.get("latest") and m.get("fresh", True)
+                  and now - (m["latest"] + UTC_INTERVAL) <= MAX_AGE]
+        if not latest:
+            continue
+        bucket = max(latest)
+        filtered = {(source, code): value for (source, code), value in metrics.items() if code in codes}
+        conn.execute("SAVEPOINT regional_group_evaluation")
+        try:
+            result.extend((_evaluate_asia if group == "asia_pacific" else _evaluate_islands)(conn, bucket, filtered))
+            conn.execute("RELEASE SAVEPOINT regional_group_evaluation")
+        except Exception:
+            conn.execute("ROLLBACK TO SAVEPOINT regional_group_evaluation")
+            conn.execute("RELEASE SAVEPOINT regional_group_evaluation")
+            raise
+    return result
 
 
 def record_error(conn, source, now, error):
@@ -694,6 +756,7 @@ def status(conn, now):
     locations, fresh_count, latest_times = [], 0, []
     for target in TARGETS:
         entry = dict(target)
+        entry["group_key"] = next(group for group, codes in GROUPS.items() if target["code"] in codes)
         ready_sources = 0
         for source in required_sources:
             sample = rows.get((source, target["code"]))
@@ -705,7 +768,7 @@ def status(conn, now):
             fresh = bool(sample and sample["status"] != "unknown"
                          and now - (date(sample["bucket_at"]) + UTC_INTERVAL) <= MAX_AGE
                          and collection and collection["source_updated_at"]
-                         and (source != "bgp" or not collection["error"]))
+                         and (source != "bgp" or target["code"] not in json.loads(collection["params_json"] or "{}").get("failed", [])))
             if fresh:
                 ready_sources += 1
                 latest_times.append(date(sample["bucket_at"]) + UTC_INTERVAL)
@@ -725,7 +788,7 @@ def status(conn, now):
         if ready_sources == len(required_sources):
             fresh_count += 1
         locations.append(entry)
-    state = conn.execute("SELECT active_episode_id FROM regional_alert_state WHERE id=1").fetchone()
+    state = conn.execute("SELECT active_episode_id FROM regional_group_state WHERE group_key='asia_pacific'").fetchone()
     active = conn.execute("SELECT * FROM regional_episodes WHERE episode_id=?", (state[0],)).fetchone() if state[0] else None
     counts = conn.execute("""SELECT COUNT(*) AS total,
         COUNT(CASE WHEN n.acknowledged_at IS NULL THEN 1 END) AS pending
@@ -734,8 +797,28 @@ def status(conn, now):
                       if row["source_updated_at"]]
     last_updated = min(source_updates) if source_updates else None
     source_age = max(0, round((now - last_updated).total_seconds() / 60)) if last_updated else None
+    groups = {}
+    for group, codes in GROUPS.items():
+        group_state = conn.execute("SELECT * FROM regional_group_state WHERE group_key=?", (group,)).fetchone()
+        group_active = conn.execute("SELECT * FROM regional_episodes WHERE episode_id=?", (group_state["active_episode_id"],)).fetchone() if group_state["active_episode_id"] else None
+        group_counts = conn.execute("""SELECT COUNT(*) AS total,
+            COUNT(CASE WHEN n.acknowledged_at IS NULL THEN 1 END) AS pending,
+            MAX(CASE WHEN n.acknowledged_at IS NULL THEN n.notification_id END) AS through_id
+            FROM alert_notifications n JOIN regional_episodes e ON CAST(e.episode_id AS TEXT)=n.event_key
+            WHERE n.source='region' AND e.group_key=?""", (group,)).fetchone()
+        subset = [entry for entry in locations if entry["group_key"] == group]
+        groups[group] = {"locations": list(codes), "ready": sum(entry["ready_sources"] == len(required_sources) for entry in subset),
+            "targets": len(codes), "evaluation": group_state["evaluation"],
+            "reference_at": group_state["last_evaluated_at"], "affected": json.loads(group_state["targets_json"]),
+            "episode": ({"id": group_active["episode_id"], "level": group_active["level"],
+                         "targets": json.loads(group_active["targets_json"])} if group_active else None),
+            "alerts": dict(group_counts)}
+    legacy = conn.execute("""SELECT COUNT(*) AS pending, MAX(n.notification_id) AS through_id
+        FROM alert_notifications n JOIN regional_episodes e ON CAST(e.episode_id AS TEXT)=n.event_key
+        WHERE n.source='region' AND n.acknowledged_at IS NULL AND e.group_key='legacy'""").fetchone()
     return {"locations": locations, "targets": len(TARGETS), "feeds": len(required_sources),
-            "ready": fresh_count,
+            "legacy_alerts": dict(legacy),
+            "groups": groups, "ready": fresh_count,
             "reference_at": stamp(min(latest_times)) if latest_times else None,
             "last_updated_at": stamp(last_updated) if last_updated else None,
             "source_age_minutes": source_age,

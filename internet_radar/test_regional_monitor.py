@@ -114,6 +114,28 @@ class RegionalMonitorTests(unittest.TestCase):
         finally:
             migrated.close()
 
+    def test_group_migration_preserves_notifications_and_closes_island_and_mixed_history(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        try:
+            rm.initialize(conn)
+            conn.execute("CREATE TABLE alert_notifications (notification_id INTEGER PRIMARY KEY, source TEXT, event_key TEXT, level INTEGER, created_at TEXT, acknowledged_at TEXT)")
+            for number, targets in enumerate((['JP'], ['GU'], ['JP', 'GU']), 1):
+                conn.execute("INSERT INTO regional_episodes (episode_id,started_at,last_seen_at,level,targets_json,sources_json) VALUES (?,?,?,?,?,?)",
+                             (number, stamp(NOW), stamp(NOW), 1, json.dumps(targets), '[]'))
+                conn.execute("INSERT INTO alert_notifications VALUES (?, 'region', ?, 1, ?, ?)",
+                             (number, str(number), stamp(NOW), stamp(NOW) if number == 2 else None))
+            rm.migrate_groups(conn)
+            episodes = conn.execute("SELECT group_key,ended_at FROM regional_episodes ORDER BY episode_id").fetchall()
+            self.assertEqual([row['group_key'] for row in episodes], ['asia_pacific', 'pacific_islands', 'legacy'])
+            self.assertIsNone(episodes[0]['ended_at'])
+            self.assertTrue(all(row['ended_at'] for row in episodes[1:]))
+            self.assertEqual([row['acknowledged_at'] for row in conn.execute('SELECT * FROM alert_notifications ORDER BY notification_id')],
+                             [None, stamp(NOW), None])
+            rm.migrate_groups(conn)
+        finally:
+            conn.close()
+
     def test_group_and_direct_response_parsers_validate_real_shapes(self):
         end = NOW.replace(minute=0)
         codes = [code for code in rm.TARGET_CODES if code not in rm.FALLBACK_CODES]
@@ -177,7 +199,7 @@ class RegionalMonitorTests(unittest.TestCase):
         client = FixtureClient(self.conn, end)
         notices = rm.collect(client, NOW, radar.RadarError)
         self.assertEqual(client.used, 6)
-        self.assertEqual(len(notices), len(rm.TARGETS) + 1)
+        self.assertEqual(len(notices), len(rm.GROUPS["asia_pacific"]) + 2)
         self.assertEqual(self.conn.execute("SELECT source FROM alert_notifications").fetchone()[0], "region")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM regional_samples").fetchone()[0], 66)
         status = rm.status(self.conn, NOW)
@@ -185,7 +207,7 @@ class RegionalMonitorTests(unittest.TestCase):
         self.assertEqual(status["episode"]["level"], 2)
         self.assertEqual(status["episode"]["type"], "threshold")
         self.assertEqual(rm.collect(FixtureClient(self.conn, end), NOW, radar.RadarError), [])
-        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alert_notifications").fetchone()[0], len(rm.TARGETS) + 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM alert_notifications").fetchone()[0], len(rm.GROUPS["asia_pacific"]) + 2)
 
     def test_collection_aligns_ripe_bgp_with_cloudflare_and_reports_three_feeds(self):
         client = FixtureClient(self.conn, NOW)
@@ -198,12 +220,62 @@ class RegionalMonitorTests(unittest.TestCase):
         notices = rm.collect(client, NOW, radar.RadarError, bgp_fetcher=fetch)
         self.assertEqual(len(calls), len(rm.TARGETS))
         self.assertEqual(client.external_used, len(rm.TARGETS))
-        self.assertEqual(len(notices), len(rm.TARGETS) + 1)
+        self.assertEqual(len(notices), len(rm.GROUPS["asia_pacific"]) + 2)
         status = rm.status(self.conn, NOW)
         self.assertEqual((status["ready"], status["targets"], status["feeds"]), (11, 11, 3))
         episode = status["episode"]
         self.assertIn("http", episode["sources"])
         self.assertIn("netflows", episode["sources"])
+
+    def test_islands_threshold_is_independent_and_requires_simultaneous_locations(self):
+        def metrics(at, affected, unknown=()):
+            return {(source, code): {"latest": at, "samples": [{"bucket_at": stamp(at),
+                    "status": "unknown" if code in unknown else "critical" if code in affected else "normal"}]}
+                    for code in rm.TARGET_CODES for source in rm.REGIONAL_SOURCES}
+        at = NOW
+        self.assertEqual(rm._evaluate_alert(self.conn, at, metrics(at, set())), [])
+        at += rm.UTC_INTERVAL
+        self.assertEqual(rm._evaluate_alert(self.conn, at, metrics(at, {"GU"})), [])
+        at += rm.UTC_INTERVAL
+        self.assertEqual(rm._evaluate_alert(self.conn, at, metrics(at, {"GU", "FJ"})), [])
+        at += rm.UTC_INTERVAL
+        ids = rm._evaluate_alert(self.conn, at, metrics(at, {"GU", "FJ", "NC"}))
+        self.assertEqual(len(ids), 1)
+        status = rm.status(self.conn, at)
+        self.assertIsNone(status["groups"]["asia_pacific"]["episode"])
+        self.assertEqual(status["groups"]["pacific_islands"]["evaluation"], "active")
+        at += rm.UTC_INTERVAL
+        self.assertEqual(rm._evaluate_alert(self.conn, at, metrics(at, {"GU", "FJ", "NC"})), [])
+        at += rm.UTC_INTERVAL
+        self.assertEqual(rm._evaluate_alert(self.conn, at, metrics(at, {"GU"}, {"FJ", "NC"})), [])
+        self.assertEqual(rm.status(self.conn, at)["groups"]["pacific_islands"]["evaluation"], "unknown")
+        self.assertIsNone(rm.status(self.conn, at)["groups"]["pacific_islands"]["episode"])
+        at += rm.UTC_INTERVAL
+        rm._evaluate_alert(self.conn, at, metrics(at, {"GU"}))
+        self.assertIsNone(rm.status(self.conn, at)["groups"]["pacific_islands"]["episode"])
+        at += rm.UTC_INTERVAL
+        self.assertEqual(len(rm._evaluate_alert(self.conn, at, metrics(at, {"GU", "FJ", "NC"}))), 1)
+
+    def test_group_acknowledgement_does_not_clear_other_group_or_newer_alert(self):
+        with self.conn:
+            for group in ("asia_pacific", "pacific_islands"):
+                episode = self.conn.execute("""INSERT INTO regional_episodes
+                    (started_at,last_seen_at,level,targets_json,sources_json,group_key)
+                    VALUES (?,?,1,'[]','[]',?)""", (stamp(NOW), stamp(NOW), group)).lastrowid
+                self.conn.execute("INSERT INTO alert_notifications(source,event_key,level,created_at) VALUES ('region',?,1,?)", (str(episode), stamp(NOW)))
+        self.assertEqual(radar.acknowledge_alerts(self.conn, "region", None, "asia_pacific"), 1)
+        self.assertEqual(rm.status(self.conn, NOW)["groups"]["pacific_islands"]["alerts"]["pending"], 1)
+        self.assertEqual(rm.status(self.conn, NOW)["groups"]["asia_pacific"]["alerts"]["pending"], 0)
+
+    def test_legacy_acknowledgement_is_independent_and_respects_cursor(self):
+        with self.conn:
+            episode = self.conn.execute("INSERT INTO regional_episodes(started_at,last_seen_at,level,targets_json,sources_json,group_key) VALUES (?,?,1,'[]','[]','legacy')", (stamp(NOW), stamp(NOW))).lastrowid
+            for level in (1, 2):
+                self.conn.execute("INSERT INTO alert_notifications(source,event_key,level,created_at) VALUES ('region',?,?,?)", (str(episode), level, stamp(NOW)))
+        legacy = rm.status(self.conn, NOW)['legacy_alerts']
+        self.assertEqual(legacy['pending'], 2)
+        self.assertEqual(radar.acknowledge_alerts(self.conn, 'region', legacy['through_id'] - 1, 'legacy'), 1)
+        self.assertEqual(rm.status(self.conn, NOW)['legacy_alerts']['pending'], 1)
 
     def test_single_location_alerts_immediately_and_two_within_thirty_minutes_add_threshold_alert(self):
         def metrics(at, **states):
@@ -316,10 +388,12 @@ class RegionalMonitorTests(unittest.TestCase):
                 VALUES (?,?,?,?,?,'location')""", (stamp(NOW), stamp(NOW), 1, '["JP"]', '["http"]')).lastrowid
             self.conn.execute("INSERT INTO alert_notifications(source,event_key,level,created_at) VALUES ('region',?,?,?)",
                               (str(local_episode), 1, stamp(NOW)))
+            self.conn.execute("UPDATE regional_episodes SET group_key='asia_pacific' WHERE episode_id IN (?,?)", (episode, local_episode))
         page = notification_feed.notification_page(self.conn)
         threshold = next(item for item in page["items"] if item["region_alert_type"] == "threshold")
         local = next(item for item in page["items"] if item["region_alert_type"] == "location")
         self.assertIn("JP, CN", threshold["body"])
+        self.assertIn("Ásia-Pacífico", threshold["body"])
         self.assertIn("múltiplas localidades", threshold["title"])
         self.assertIn("Interrupção regional identificada", local["title"])
 
@@ -331,9 +405,10 @@ class RegionalMonitorTests(unittest.TestCase):
         sender = PushNotifications(self.path, "test-topic")
         sender.settings = Settings()
         sender._send({"source": "region", "level": 2, "region_targets": '["JP","CN"]',
-                      "region_alert_type": "threshold", "region_sources": '["http","netflows"]'})
+                      "region_alert_type": "threshold", "region_sources": '["http","netflows"]', "region_group": "asia_pacific"})
         self.assertEqual(sender.settings.result[2], "5")
         self.assertIn("JP, CN", sender.settings.result[1])
+        self.assertIn("Asia-Pacifico", sender.settings.result[1])
         self.assertIn("HTTP/NETFLOWS", sender.settings.result[1])
         sender._send({"source": "region", "level": 1, "region_targets": '["JP"]',
                       "region_alert_type": "location", "region_sources": '["http"]'})
@@ -390,12 +465,15 @@ class RegionalMonitorTests(unittest.TestCase):
             with urlopen(base + "/regional_radar.js") as response:
                 self.assertIn(b"RegionalRadar", response.read())
             with closing(sqlite3.connect(self.path)) as conn, conn:
-                conn.execute("INSERT INTO alert_notifications(source,event_key,level,created_at) VALUES ('region','test',1,?)",
-                             (stamp(NOW),))
+                for group in ('asia_pacific', 'pacific_islands'):
+                    episode = conn.execute("INSERT INTO regional_episodes(started_at,last_seen_at,level,targets_json,sources_json,group_key) VALUES (?,?,1,'[]','[]',?)", (stamp(NOW), stamp(NOW), group)).lastrowid
+                    conn.execute("INSERT INTO alert_notifications(source,event_key,level,created_at) VALUES ('region',?,1,?)", (str(episode), stamp(NOW)))
             request = Request(base + "/api/alerts/region/acknowledge", method="POST",
                               headers={"X-Requested-With": "internet-radar"})
             with urlopen(request) as response:
                 self.assertEqual(json.load(response)["acknowledged"], 1)
+            with closing(sqlite3.connect(self.path)) as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM alert_notifications WHERE acknowledged_at IS NULL").fetchone()[0], 1)
         finally:
             server.shutdown(); server.server_close(); worker.join()
 
