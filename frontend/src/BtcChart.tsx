@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CandlestickSeries, ColorType, createChart, TickMarkType, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
+import { CandlestickSeries, ColorType, createChart, CrosshairMode, TickMarkType, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
 
 export type DrawingTool = 'trend' | 'horizontal' | 'rectangle' | 'fibonacci';
 type Anchor = { time: number; price: number };
@@ -35,6 +35,7 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     const element = container.current;
     const chart = createChart(element, {
       autoSize: true,
+      crosshair: { mode: CrosshairMode.Normal },
       layout: { background: { type: ColorType.Solid, color: '#0c1016' }, textColor: '#8e9aaa', attributionLogo: true },
       grid: { vertLines: { color: '#151d28' }, horzLines: { color: '#151d28' } },
       rightPriceScale: { borderColor: '#26303d' },
@@ -44,6 +45,20 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     const series = chart.addSeries(CandlestickSeries, { upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350' });
     chartRef.current = chart;
     seriesRef.current = series;
+    let altPressed = false;
+    const setAltPressed = (pressed: boolean) => {
+      if (pressed === altPressed) return;
+      altPressed = pressed;
+      chart.applyOptions({ crosshair: { mode: pressed ? CrosshairMode.Magnet : CrosshairMode.Normal } });
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Alt') setAltPressed(true); };
+    const onKeyUp = (event: KeyboardEvent) => { if (event.key === 'Alt') setAltPressed(false); };
+    const onPointerMove = (event: PointerEvent) => setAltPressed(event.altKey);
+    const onBlur = () => setAltPressed(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    element.addEventListener('pointermove', onPointerMove);
     const onRange = () => {
       const range = chart.timeScale().getVisibleLogicalRange();
       if (range && range.from < 250) onOlderRef.current();
@@ -89,6 +104,10 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     };
     frame = window.requestAnimationFrame(project);
     return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      element.removeEventListener('pointermove', onPointerMove);
       window.cancelAnimationFrame(frame);
       chart.unsubscribeClick(onClick);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
