@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
 import BtcChart from './BtcChart';
+import OptionsStatus from './OptionsStatus';
 import { candles, localCandles, DataChanged, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
 import { mergeMinute, subscribeCandles } from './live';
 import { useLayout } from './useLayout';
@@ -168,6 +169,7 @@ export default function App() {
       <div className="identity"><strong>BTC Deribit</strong></div>
       {layoutMessage && <span className="layout-status" role="status">{layoutMessage}</span>}
       <span tabIndex={0} className={`connection ${connection}`} title={connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}>{connection === 'live' ? '● Ao vivo · Deribit' : connection === 'waiting' ? '● Conectando à Deribit' : '● Desconectado · tentando reconectar'}</span>
+      <OptionsStatus />
     </header>
     <section className="chart-area">
       <aside className="drawing-toolbar" aria-label="Ferramentas de desenho">

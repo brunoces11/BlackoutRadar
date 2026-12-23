@@ -1,4 +1,6 @@
 """API local de leitura para a interface gráfica."""
+from contextlib import asynccontextmanager
+import logging
 from typing import Literal
 from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import ValidationError
@@ -6,7 +8,26 @@ from dados_grafico import CandleStore, DadosAlterados
 from layouts_grafico import Layout, LayoutConflict, load_layout, save_layout
 from tempo_real import pagina_atual
 
-app = FastAPI(title='BTC Graph')
+@asynccontextmanager
+async def ciclo_vida(app):
+    app.state.monitor_opcoes = None
+    app.state.erro_monitor_opcoes = None
+    try:
+        from monitor_opcoes import MonitorOpcoes
+        monitor = MonitorOpcoes()
+        await monitor.iniciar()
+        app.state.monitor_opcoes = monitor
+    except Exception as exc:
+        logging.exception('Não foi possível iniciar o monitor de opções')
+        app.state.erro_monitor_opcoes = f'{type(exc).__name__}: {exc}'
+    try:
+        yield
+    finally:
+        if app.state.monitor_opcoes is not None:
+            await app.state.monitor_opcoes.parar()
+
+
+app = FastAPI(title='BTC Graph', lifespan=ciclo_vida)
 store = CandleStore()
 
 
@@ -34,6 +55,15 @@ def put_layout(layout: Layout, request: Request):
 @app.get('/api/health')
 def health():
     return {'status': 'ok'}
+
+
+@app.get('/api/monitor-opcoes/status')
+def status_monitor_opcoes(request: Request):
+    monitor = getattr(request.app.state, 'monitor_opcoes', None)
+    if monitor is None:
+        raise HTTPException(status_code=503, detail=getattr(request.app.state, 'erro_monitor_opcoes', None)
+                            or 'Monitor de opções indisponível')
+    return {'monitor': dict(monitor.situacao), 'livros': dict(monitor.livros.status)}
 
 
 @app.get('/api/live-candles')

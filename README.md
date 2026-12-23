@@ -6,6 +6,12 @@
 
 This repository provides Python automation for collecting Bitcoin market data via public APIs (no authentication keys or account required).
 
+## Continuous BTC options collection
+
+When the chart API runs, a background monitor records BTC options settled in any available currency, including BTC and USDC. It discovers instruments and expirations, subscribes to public trades and full-depth order books, and stores book snapshots and aggregated best quotes every 15 seconds in `dados_opcoes/deribit.sqlite3`. This runtime database is not versioned. Inspect `/api/monitor-opcoes/status` for connection state, snapshot coverage, collection errors and trade-gap recovery.
+
+Book snapshots are observations, not a record of every intermediate change. Missing book updates invalidate the affected book until it is resubscribed; disconnects leave gaps that cannot be reconstructed as historical order books. The monitor attempts to recover public trades after interruptions but cannot guarantee complete history, particularly for delayed publications. Public trades do not reveal participant identities. Collection stops when less than 5 GiB of free disk remains; data already collected is retained. Full-depth snapshots can consume several gigabytes per day depending on market activity.
+
 ## Volume, Aggression, and Open Interest
 
 The collector includes explicit volume in BTC and USD, 20-session RVOL, and—for collected flow sessions—volume by buyer/seller aggression, delta, and CVD. It also maintains a local historical log of Open Interest snapshots.
