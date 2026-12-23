@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
-import BtcChart, { type DrawingTool } from './BtcChart';
-import { candles, localCandles, DataChanged, type Page, type Resolution } from './api';
+import BtcChart from './BtcChart';
+import { candles, localCandles, DataChanged, type Page, type Resolution, type DrawingTool } from './api';
 import { mergeMinute, subscribeCandles } from './live';
+import { useLayout } from './useLayout';
 
 const stamp = (timestamp: number, timeZone: string) => new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'medium' }).format(new Date(timestamp * 1000));
 
 export default function App() {
   const [drawingTool, setDrawingTool] = useState<DrawingTool | null>(null);
-  const [resolution, setResolution] = useState<Resolution>('1D');
-  const [timeZone, setTimeZone] = useState<'UTC' | 'America/Sao_Paulo'>('UTC');
+  const { layout, update: updateLayout, message: layoutMessage, retryLoad } = useLayout();
+  const resolution = layout?.resolution ?? '1D';
+  const timeZone = layout?.time_zone ?? 'UTC';
   const timezoneDialog = useRef<HTMLDialogElement>(null);
   const [page, setPage] = useState<Page | null>(null);
   const [data, setData] = useState<CandlestickData<UTCTimestamp>[]>([]);
@@ -26,6 +28,7 @@ export default function App() {
   const snapshotGeneration = useRef(0);
 
   useEffect(() => {
+    if (!layout) return;
     const controller = new AbortController();
     controllerRef.current = controller;
     const current = ++generation.current;
@@ -100,7 +103,7 @@ export default function App() {
     };
     void connect();
     return () => { controller.abort(); ++generation.current; window.clearTimeout(retryTimer); unsubscribe?.(); };
-  }, [resolution, retry]);
+  }, [resolution, retry, !!layout]);
 
   const older = useCallback(() => {
     const currentPage = pageRef.current;
@@ -128,33 +131,36 @@ export default function App() {
     }).finally(() => { if (generation.current === current && snapshotGeneration.current === snapshot) pendingRef.current = false; });
   }, [resolution, error]);
 
+  if (!layout) return <main><div className="layout-loading" role="status">{layoutMessage}{layoutMessage !== 'Carregando layout…' && <button type="button" onClick={retryLoad}>Tentar novamente</button>}</div></main>;
+
   return <main>
     <header>
       <div className="identity"><strong>BTC Deribit</strong><span className="separator">·</span><button type="button" aria-label="Escolher fuso horário" onClick={() => timezoneDialog.current?.showModal()}>{timeZone === 'UTC' ? 'UTC' : 'Brasília'}</button></div>
       <div className="periods" aria-label="Período do gráfico">
-        <select aria-label="Período do gráfico" value={resolution} onChange={(event) => setResolution(event.target.value as Resolution)}>
+        <select aria-label="Período do gráfico" value={resolution} onChange={(event) => updateLayout({ resolution: event.target.value as Resolution })}>
           <option value="15M">15m</option><option value="30M">30m</option>
           <option value="1H">1h</option><option value="2H">2h</option>
           <option value="4H">4h</option><option value="12H">12h</option>
           <option value="1D">1d</option><option value="1W">1s</option>
         </select>
       </div>
+      {layoutMessage && <span className="layout-status" role="status">{layoutMessage}</span>}
       <span tabIndex={0} className={`connection ${connection}`} title={connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}>{connection === 'live' ? '● Ao vivo · Deribit' : connection === 'waiting' ? '● Conectando à Deribit' : '● Desconectado · tentando reconectar'}</span>
     </header>
     <section className="chart-area">
       <aside className="drawing-toolbar" aria-label="Ferramentas de desenho">
-        <button type="button" aria-label="Linha de tendência" title="Linha de tendência" aria-pressed={drawingTool === 'trend'} onClick={() => setDrawingTool((current) => current === 'trend' ? null : 'trend')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 20 5"/><circle cx="4" cy="19" r="1.5"/><circle cx="20" cy="5" r="1.5"/></svg></button>
-        <button type="button" aria-label="Suporte e resistência" title="Suporte e resistência" aria-pressed={drawingTool === 'horizontal'} onClick={() => setDrawingTool((current) => current === 'horizontal' ? null : 'horizontal')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="1.5"/></svg></button>
-        <button type="button" aria-label="Retângulo com variação percentual" title="Retângulo com variação percentual" aria-pressed={drawingTool === 'rectangle'} onClick={() => setDrawingTool((current) => current === 'rectangle' ? null : 'rectangle')}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="m9 15 6-6"/><circle cx="9" cy="9" r=".8"/><circle cx="15" cy="15" r=".8"/></svg></button>
-        <button type="button" aria-label="Retração de Fibonacci" title="Retração de Fibonacci" aria-pressed={drawingTool === 'fibonacci'} onClick={() => setDrawingTool((current) => current === 'fibonacci' ? null : 'fibonacci')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M7 9h13M4 12h16M7 15h13M4 19h16"/></svg></button>
+        <button type="button" aria-label="Linha de tendência" title="Linha de tendência: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'trend'} onClick={() => setDrawingTool((current) => current === 'trend' ? null : 'trend')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 20 5"/><circle cx="4" cy="19" r="1.5"/><circle cx="20" cy="5" r="1.5"/></svg></button>
+        <button type="button" aria-label="Suporte e resistência" title="Linha horizontal: clique no preço desejado" aria-pressed={drawingTool === 'horizontal'} onClick={() => setDrawingTool((current) => current === 'horizontal' ? null : 'horizontal')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="1.5"/></svg></button>
+        <button type="button" aria-label="Retângulo com variação percentual" title="Retângulo: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'rectangle'} onClick={() => setDrawingTool((current) => current === 'rectangle' ? null : 'rectangle')}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="m9 15 6-6"/><circle cx="9" cy="9" r=".8"/><circle cx="15" cy="15" r=".8"/></svg></button>
+        <button type="button" aria-label="Retração de Fibonacci" title="Retração de Fibonacci: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'fibonacci'} onClick={() => setDrawingTool((current) => current === 'fibonacci' ? null : 'fibonacci')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M7 9h13M4 12h16M7 15h13M4 19h16"/></svg></button>
       </aside>
-      <BtcChart data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} />
+      <BtcChart data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={(drawings) => updateLayout({ drawings })} />
       {(loading || error) && <div className="overlay" role="status">{loading ? 'Carregando histórico…' : <><span>{error}</span><button onClick={() => setRetry((value) => value + 1)}>Tentar novamente</button></>}</div>}
     </section>
     <dialog ref={timezoneDialog} className="timezone-dialog" aria-labelledby="timezone-title">
       <h2 id="timezone-title">Fuso horário</h2>
-      <button type="button" aria-pressed={timeZone === 'UTC'} onClick={() => { setTimeZone('UTC'); timezoneDialog.current?.close(); }}>Deribit · UTC</button>
-      <button type="button" aria-pressed={timeZone === 'America/Sao_Paulo'} onClick={() => { setTimeZone('America/Sao_Paulo'); timezoneDialog.current?.close(); }}>Brasil · Brasília</button>
+      <button type="button" aria-pressed={timeZone === 'UTC'} onClick={() => { updateLayout({ time_zone: 'UTC' }); timezoneDialog.current?.close(); }}>Deribit · UTC</button>
+      <button type="button" aria-pressed={timeZone === 'America/Sao_Paulo'} onClick={() => { updateLayout({ time_zone: 'America/Sao_Paulo' }); timezoneDialog.current?.close(); }}>Brasil · Brasília</button>
       <form method="dialog"><button type="submit">Fechar</button></form>
     </dialog>
   </main>;

@@ -25,6 +25,10 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   const batches = [];
   const updates = [];
   const chartOptions = [];
+  let persisted = { schema_version: 1, id: 'default', revision: 0, resolution: '1D', time_zone: 'UTC', drawings: [] };
+  let flushLayout;
+  const realSetInterval = window.setInterval.bind(window);
+  window.setInterval = (callback, delay) => delay === 30000 ? (flushLayout = callback, 123456) : realSetInterval(callback, delay);
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   window.HTMLDialogElement.prototype.close = function () { this.open = false; };
   const now = Math.floor(Date.now() / 1000);
@@ -41,7 +45,11 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     setData(value) { batches.push(value); },
     applyOptions(value) { chartOptions.push(value); },
   };
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, options) => {
+    if (url === '/api/layout') {
+      if (options?.method === 'PUT') persisted = { ...JSON.parse(options.body), revision: persisted.revision + 1 };
+      return { ok: true, json: async () => persisted };
+    }
     const params = new URL(url, 'http://localhost').searchParams;
     const resolution = params.get('resolution');
     const before = params.get('before');
@@ -51,7 +59,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     return { ok: true, json: async () => ({ resolution, candles: [{ time: time - step, open: 10, high: 12, low: 9, close: 11 }, { time, open: 10, high: 12, low: 9, close: 11 }], version: `deribit:${resolution}:${now}`, source: 'Deribit BTC-PERPETUAL', as_of: now, first_time: time - step, last_closed_end: now, incomplete_excluded: false, next_before: before ? null : time - step }) };
   };
   globalThis.__chartTest.update = value => updates.push(value);
-  const chartModule = `export const ColorType = {Solid:'solid'}; export const CrosshairMode = {Normal:0,Magnet:1}; export const TickMarkType = {Year:0,Month:1,DayOfMonth:2,Time:3,TimeWithSeconds:4}; export const CandlestickSeries = {}; export function createChart() { return {applyOptions:globalThis.__chartTest.applyOptions,subscribeClick:globalThis.__chartTest.onClick,unsubscribeClick(){},paneSize(){return {width:500,height:300}},addSeries(){return {setData:globalThis.__chartTest.setData,update:globalThis.__chartTest.update,coordinateToPrice(y){return y},priceToCoordinate(price){return price}}}, timeScale(){return {logicalToCoordinate(value){return value * 10},subscribeVisibleLogicalRangeChange:globalThis.__chartTest.onRange,unsubscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange:globalThis.__chartTest.getRange,setVisibleLogicalRange:globalThis.__chartTest.setRange}},remove(){}} }`;
+  const chartModule = `export const ColorType = {Solid:'solid'}; export const CrosshairMode = {Normal:0}; export const TickMarkType = {Year:0,Month:1,DayOfMonth:2,Time:3,TimeWithSeconds:4}; export const CandlestickSeries = {}; export function createChart() { return {applyOptions:globalThis.__chartTest.applyOptions,subscribeClick:globalThis.__chartTest.onClick,unsubscribeClick(){},paneSize(){return {width:500,height:300}},addSeries(){return {setData:globalThis.__chartTest.setData,update:globalThis.__chartTest.update,coordinateToPrice(y){return y},priceToCoordinate(price){return price}}}, timeScale(){return {coordinateToLogical(){return 3},logicalToCoordinate(value){return value * 10},subscribeVisibleLogicalRangeChange:globalThis.__chartTest.onRange,unsubscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange:globalThis.__chartTest.getRange,setVisibleLogicalRange:globalThis.__chartTest.setRange}},remove(){}} }`;
   const bundle = await build({ entryPoints: ['src/App.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['react'], plugins: [{ name: 'chart-mock', setup(builder) { builder.onResolve({ filter: /^lightweight-charts$/ }, () => ({ path: 'chart', namespace: 'mock' })); builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: chartModule, loader: 'js' })); } }] });
   const require = createRequire(import.meta.url);
   const Module = require('node:module');
@@ -70,7 +78,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     await act(async () => button.click());
     assert.equal(button.getAttribute('aria-pressed'), 'true');
     await act(async () => {
-      clickListener({ time: daily - 86400, point: { x: 10, y: 10 } });
+      clickListener(index === 1 ? { point: { x: 30, y: 10 } } : { time: daily - 86400, point: { x: 10, y: 10 } });
       if (index !== 1) clickListener({ time: daily, point: { x: 20, y: 20 } });
       await new Promise(resolve => window.setTimeout(resolve, 30));
     });
@@ -78,6 +86,10 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     assert.equal(window.document.querySelectorAll('.drawing-layer > g').length, index + 1);
   }
   assert.match(window.document.querySelector('.drawing-layer').textContent, /\+100\.00%/);
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
+  assert.equal(persisted.drawings.length, 4);
+  assert.equal(persisted.drawings[1].first.time, daily + 2 * 86400);
+  assert.equal(persisted.revision, 1);
   await act(async () => buttons[0].click());
   await act(async () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })));
   assert.equal(buttons[0].getAttribute('aria-pressed'), 'false');
@@ -107,6 +119,10 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   selector.value = '1H';
   await act(async () => selector.dispatchEvent(new window.Event('change', { bubbles: true })));
   assert.equal(requests.at(-1).resolution, '1H');
+  await act(async () => { flushLayout(); await new Promise(resolve => window.setTimeout(resolve, 0)); });
+  assert.equal(persisted.resolution, '1H');
+  assert.equal(persisted.drawings.length, 4);
+  assert.equal(persisted.revision, 2);
   assert.equal(batches.at(-1).at(-1).time, hourly);
   range = { from: 10, to: 50 };
   await act(async () => listener());
@@ -127,6 +143,12 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.match(window.document.body.textContent, /Conectando/);
   window.setTimeout = realTimeout;
   await act(async () => root.unmount());
+  const restoredRoot = createRoot(window.document.getElementById('root'));
+  await act(async () => { restoredRoot.render(React.createElement(appModule.exports.default)); await new Promise(resolve => window.setTimeout(resolve, 30)); });
+  assert.equal(window.document.querySelector('select[aria-label="Período do gráfico"]').value, '1H');
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 40)); });
+  assert.equal(window.document.querySelectorAll('.drawing-layer > g').length, 4);
+  await act(async () => restoredRoot.unmount());
   dom.window.close();
   delete globalThis.__chartTest;
 });

@@ -1,21 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { CandlestickSeries, ColorType, createChart, CrosshairMode, TickMarkType, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
+import type { Drawing, DrawingTool } from './api';
 
-export type DrawingTool = 'trend' | 'horizontal' | 'rectangle' | 'fibonacci';
 type Anchor = { time: number; price: number };
-type Drawing = { tool: DrawingTool; first: Anchor; second: Anchor };
 type Projection = { tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
-type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void };
+type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (drawings: Drawing[]) => void };
 
-export default function BtcChart({ data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete }: Props) {
+export default function BtcChart({ data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const toolRef = useRef(drawingTool);
   const completeRef = useRef(onDrawingComplete);
   const draft = useRef<Anchor | null>(null);
-  const drawings = useRef<Drawing[]>([]);
+  const drawingsRef = useRef(drawings);
+  const onDrawingsChangeRef = useRef(onDrawingsChange);
   const dataForDrawings = useRef(data);
   const [projected, setProjected] = useState<Projection[]>([]);
   toolRef.current = drawingTool;
+  drawingsRef.current = drawings;
+  onDrawingsChangeRef.current = onDrawingsChange;
   completeRef.current = onDrawingComplete;
   dataForDrawings.current = data;
   useEffect(() => { draft.current = null; }, [drawingTool]);
@@ -66,12 +68,26 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     const onClick: Parameters<typeof chart.subscribeClick>[0] = (event) => {
       const tool = toolRef.current;
-      if (!tool || !event.point || typeof event.time !== 'number') return;
+      if (!tool || !event.point) return;
+      const { width, height } = chart.paneSize();
+      if (event.point.x < 0 || event.point.x >= width || event.point.y < 0 || event.point.y >= height) return;
+      const candles = dataForDrawings.current;
+      let time: number | null = typeof event.time === 'number' ? event.time : null;
+      if (time === null && candles.length >= 2) {
+        const logical = chart.timeScale().coordinateToLogical(event.point.x);
+        if (logical !== null) {
+          const index = Math.round(logical);
+          const left = Math.max(0, Math.min(index, candles.length - 2));
+          time = candles[left].time + (index - left) * (candles[left + 1].time - candles[left].time);
+        }
+      }
       const price = series.coordinateToPrice(event.point.y);
-      if (price === null) return;
-      const anchor = { time: event.time, price };
+      if (time === null || price === null || !Number.isFinite(price) || price <= 0) return;
+      const anchor = { time, price };
       if (tool !== 'horizontal' && !draft.current) { draft.current = anchor; return; }
-      drawings.current.push({ tool, first: draft.current ?? anchor, second: anchor });
+      const next = [...drawingsRef.current, { tool, first: draft.current ?? anchor, second: anchor }];
+      drawingsRef.current = next;
+      onDrawingsChangeRef.current(next);
       draft.current = null;
       completeRef.current();
     };
@@ -89,9 +105,9 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
         return chart.timeScale().logicalToCoordinate(logical as import('lightweight-charts').Logical);
       };
       const next: Projection[] = [];
-      if (drawings.current.length && candles.length > 1) {
+      if (drawingsRef.current.length && candles.length > 1) {
         const { width, height } = chart.paneSize();
-        for (const item of drawings.current) {
+        for (const item of drawingsRef.current) {
           const x1 = timeCoordinate(item.first.time), x2 = timeCoordinate(item.second.time);
           const y1 = series.priceToCoordinate(item.first.price), y2 = series.priceToCoordinate(item.second.price);
           if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
@@ -153,7 +169,7 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
   }, [data, resolution]);
 
   return <div className="chart" aria-label="Gráfico de candles BTC perpetual">
-    <div className="chart-inner" ref={container} />
+    <div className={`chart-inner${drawingTool ? ' drawing-active' : ''}`} ref={container} />
     <svg className="drawing-layer" aria-hidden="true">
       {projected.map((item, index) => <g key={index} stroke="#7db5ff" strokeWidth="1.5" clipPath={`url(#drawing-clip-${index})`}>
         <clipPath id={`drawing-clip-${index}`}><rect x="0" y="0" width={item.width} height={item.height} /></clipPath>

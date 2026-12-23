@@ -1,6 +1,23 @@
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
 
 export type Resolution = '15M' | '30M' | '1H' | '2H' | '4H' | '12H' | '1D' | '1W';
+export type TimeZone = 'UTC' | 'America/Sao_Paulo';
+export type DrawingTool = 'trend' | 'horizontal' | 'rectangle' | 'fibonacci';
+export type Drawing = { tool: DrawingTool; first: { time: number; price: number }; second: { time: number; price: number } };
+export type Layout = { schema_version: 1; id: 'default'; revision: number; resolution: Resolution; time_zone: TimeZone; drawings: Drawing[] };
+
+export async function getLayout(signal: AbortSignal): Promise<Layout> {
+  const response = await fetch('/api/layout', { signal });
+  if (!response.ok) throw new Error('Não foi possível carregar o layout.');
+  return response.json() as Promise<Layout>;
+}
+
+export async function putLayout(layout: Layout): Promise<Layout> {
+  const response = await fetch('/api/layout', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(layout) });
+  if (response.status === 409) throw new DataChanged('O layout foi alterado em outra sessão. Recarregue após preservar suas alterações.');
+  if (!response.ok) throw new Error('Não foi possível salvar o layout. Tentaremos novamente.');
+  return response.json() as Promise<Layout>;
+}
 export interface Page {
   candles: CandlestickData<UTCTimestamp>[];
   version: string;

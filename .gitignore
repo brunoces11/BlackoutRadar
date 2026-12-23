@@ -19,3 +19,5 @@ internet_radar/downloads/
 internet_radar/windows_client/build/
 /frontend/node_modules/
 /frontend/dist/
+
+/dados_layouts/

@@ -1,0 +1,74 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { DataChanged, getLayout, putLayout, type Layout } from './api';
+
+export function useLayout() {
+  const [layout, setLayout] = useState<Layout | null>(null);
+  const [message, setMessage] = useState('Carregando layout…');
+  const [attempt, setAttempt] = useState(0);
+  const current = useRef<Layout | null>(null);
+  const changed = useRef(0);
+  const saved = useRef(0);
+  const saving = useRef(false);
+  const conflict = useRef(false);
+  const drawingVersion = useRef(0);
+  const flushRef = useRef<(() => Promise<void>) | null>(null);
+  const drawingTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getLayout(controller.signal).then(value => {
+      if (controller.signal.aborted) return;
+      current.current = value;
+      setLayout(value);
+      setMessage('');
+    }).catch(() => { if (!controller.signal.aborted) setMessage('Não foi possível carregar o layout.'); });
+    return () => controller.abort();
+  }, [attempt]);
+
+  const update = useCallback((changes: Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings'>>) => {
+    if (!current.current) return;
+    current.current = { ...current.current, ...changes };
+    changed.current += 1;
+    if (changes.drawings) {
+      drawingVersion.current = changed.current;
+      window.clearTimeout(drawingTimer.current);
+      drawingTimer.current = window.setTimeout(() => { void flushRef.current?.(); }, 250);
+    }
+    setLayout(current.current);
+    if (!conflict.current) setMessage('Alterações pendentes');
+  }, []);
+
+  useEffect(() => {
+    const flush = async () => {
+      if (!current.current || saving.current || conflict.current || changed.current === saved.current) return;
+      const snapshot = current.current;
+      const version = changed.current;
+      saving.current = true;
+      setMessage('Salvando layout…');
+      let succeeded = false;
+      try {
+        const result = await putLayout(snapshot);
+        if (!current.current) return;
+        current.current = { ...current.current, revision: result.revision };
+        saved.current = version;
+        succeeded = true;
+        setMessage(changed.current === version ? '' : 'Alterações pendentes');
+      } catch (error) {
+        conflict.current = error instanceof DataChanged;
+        setMessage(error instanceof Error ? error.message : 'Não foi possível salvar o layout.');
+      } finally {
+        saving.current = false;
+        if (succeeded && drawingVersion.current > version) void flush();
+      }
+    };
+    flushRef.current = flush;
+    const timer = window.setInterval(() => { void flush(); }, 30000);
+    const warn = (event: BeforeUnloadEvent) => {
+      if (changed.current !== saved.current || saving.current) { event.preventDefault(); event.returnValue = ''; }
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => { flushRef.current = null; window.clearTimeout(drawingTimer.current); window.clearInterval(timer); window.removeEventListener('beforeunload', warn); };
+  }, []);
+
+  return { layout, update, message, retryLoad: () => { setMessage('Carregando layout…'); setAttempt(value => value + 1); } };
+}
