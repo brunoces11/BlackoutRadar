@@ -13,11 +13,15 @@ ROOT = Path(__file__).resolve().parent
 DATABASE = ROOT / 'dados_opcoes' / 'deribit.sqlite3'
 
 
-def abrir_banco(path=DATABASE):
+def abrir_banco(path=DATABASE, *, inicializar=True):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=30)
     db.execute('PRAGMA busy_timeout=30000')
+    db.execute('PRAGMA synchronous=FULL')
+    if not inicializar:
+        return db
+    db.execute('PRAGMA journal_mode=WAL')
     db.executescript('''
         CREATE TABLE IF NOT EXISTS instrumentos (
             nome TEXT PRIMARY KEY, dados_json TEXT NOT NULL,
@@ -57,6 +61,29 @@ def abrir_banco(path=DATABASE):
         );
         CREATE TABLE IF NOT EXISTS monitor_lease (
             id INTEGER PRIMARY KEY CHECK(id=1), dono TEXT NOT NULL, expira_ms INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sequencias_negocios (
+            instrumento TEXT PRIMARY KEY, primeira INTEGER NOT NULL, ultima INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS lacunas_sequencia (
+            instrumento TEXT NOT NULL, inicio INTEGER NOT NULL, fim INTEGER NOT NULL,
+            PRIMARY KEY(instrumento, inicio), CHECK(inicio <= fim)
+        );
+        CREATE INDEX IF NOT EXISTS negocios_sequencia ON negocios(instrumento, trade_seq);
+        CREATE INDEX IF NOT EXISTS negocios_sem_sequencia ON negocios(trade_seq)
+            WHERE trade_seq IS NULL OR trade_seq<1;
+        CREATE TABLE IF NOT EXISTS mensagens_mercado (
+            id INTEGER PRIMARY KEY, sessao TEXT NOT NULL, instrumento TEXT,
+            canal TEXT NOT NULL, recebido_ms INTEGER NOT NULL, mensagem TEXT NOT NULL,
+            erro TEXT
+        );
+        CREATE INDEX IF NOT EXISTS mensagens_instrumento ON mensagens_mercado(instrumento, id);
+        CREATE TABLE IF NOT EXISTS lacunas_livros (
+            id INTEGER PRIMARY KEY, sessao TEXT NOT NULL, instrumento TEXT,
+            detectada_ms INTEGER NOT NULL, detalhe TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sessoes_livros (
+            sessao TEXT PRIMARY KEY, inicio_ms INTEGER NOT NULL, fim_ms INTEGER, motivo TEXT
         );
     ''')
     return db
@@ -111,30 +138,153 @@ def salvar_cotacoes(db, cotacoes, nomes, instante):
                 valor = item.get(campo)
                 if valor is not None and (isinstance(valor, bool) or not isinstance(valor, (int, float)) or not math.isfinite(valor) or valor < 0):
                     raise ValueError(f'{campo} inválido')
+            if not instante - 45000 <= item['creation_timestamp'] <= instante + 5000:
+                raise ValueError('Resumo desatualizado ou com horário futuro')
+            if item['bid_price'] is not None and item['ask_price'] is not None and item['bid_price'] > item['ask_price']:
+                raise ValueError('Resumo com bid superior ao ask')
             db.execute('INSERT INTO cotacoes(instrumento, origem_ms, coletado_ms, dados_json) VALUES (?, ?, ?, ?)',
                        (item['instrument_name'], item.get('creation_timestamp'), instante, json_dados(item)))
     return vistos
 
 
-def salvar_negocios(db, negocios, instante):
+def salvar_negocios(db, negocios, instante, *, mensagem=None, sessao=''):
     """Preserva dados publicados, inclusive negócios divulgados com atraso."""
     with db:
+        db.execute('BEGIN IMMEDIATE')
         for item in negocios:
             if not isinstance(item, dict):
                 raise ValueError('Negócio inválido')
             nome = item.get('instrument_name')
             if not isinstance(nome, str) or not (nome.startswith('BTC-') or nome.startswith('BTC_')):
                 continue
-            if (not isinstance(item.get('trade_id'), str) or not isinstance(item.get('timestamp'), int)
+            if (not isinstance(item.get('trade_id'), str) or not item['trade_id']
+                    or type(item.get('timestamp')) is not int or item['timestamp'] <= 0
+                    or type(item.get('trade_seq')) is not int or item['trade_seq'] < 1
                     or item.get('direction') not in ('buy', 'sell')
                     or isinstance(item.get('price'), bool) or not isinstance(item.get('price'), (int, float))
                     or not math.isfinite(item['price']) or item['price'] < 0 or isinstance(item.get('amount'), bool)
                     or not isinstance(item.get('amount'), (int, float)) or not math.isfinite(item['amount']) or item['amount'] <= 0):
                 raise ValueError('Negócio BTC inválido')
-            db.execute('''INSERT OR IGNORE INTO negocios
+            anterior = db.execute('SELECT dados_json FROM negocios WHERE instrumento=? AND trade_id=?',
+                                  (nome, item['trade_id'])).fetchone()
+            if anterior is not None:
+                anterior = json.loads(anterior[0])
+                if any(anterior.get(c) != item.get(c) for c in
+                       ('trade_seq', 'timestamp', 'direction', 'price', 'amount')):
+                    raise ValueError('Negócio duplicado com dados conflitantes')
+                continue
+            if db.execute('SELECT 1 FROM negocios WHERE instrumento=? AND trade_seq=?',
+                          (nome, item['trade_seq'])).fetchone():
+                raise ValueError('Sequência de negócio repetida com outro trade_id')
+            db.execute('''INSERT INTO negocios
                 (instrumento, trade_id, trade_seq, timestamp_ms, recebido_ms, dados_json)
                 VALUES (?, ?, ?, ?, ?, ?)''',
                 (nome, item['trade_id'], item.get('trade_seq'), item['timestamp'], instante, json_dados(item)))
+            _registrar_sequencia(db, nome, item['trade_seq'])
+        if mensagem is not None:
+            db.execute('''INSERT INTO mensagens_mercado(sessao,canal,recebido_ms,mensagem)
+                          VALUES (?, 'trades', ?, ?)''', (sessao, instante, mensagem))
+
+
+def _registrar_sequencia(db, nome, seq):
+    anterior = db.execute('SELECT primeira,ultima FROM sequencias_negocios WHERE instrumento=?', (nome,)).fetchone()
+    if anterior is None:
+        db.execute('INSERT INTO sequencias_negocios VALUES (?,?,?)', (nome, seq, seq))
+        return  # O histórico anterior à primeira observação continua desconhecido.
+    primeira, ultima = anterior
+    if seq > ultima + 1:
+        db.execute('INSERT INTO lacunas_sequencia VALUES (?,?,?)', (nome, ultima + 1, seq - 1))
+    elif seq < primeira - 1:
+        db.execute('INSERT INTO lacunas_sequencia VALUES (?,?,?)', (nome, seq + 1, primeira - 1))
+    lacuna = db.execute('SELECT inicio,fim FROM lacunas_sequencia WHERE instrumento=? AND inicio<=? AND fim>=?',
+                        (nome, seq, seq)).fetchone()
+    if lacuna:
+        inicio, fim = lacuna
+        db.execute('DELETE FROM lacunas_sequencia WHERE instrumento=? AND inicio=?', (nome, inicio))
+        if inicio < seq:
+            db.execute('INSERT INTO lacunas_sequencia VALUES (?,?,?)', (nome, inicio, seq - 1))
+        if seq < fim:
+            db.execute('INSERT INTO lacunas_sequencia VALUES (?,?,?)', (nome, seq + 1, fim))
+    db.execute('UPDATE sequencias_negocios SET primeira=?,ultima=? WHERE instrumento=?',
+               (min(primeira, seq), max(ultima, seq), nome))
+
+
+def auditar_sequencias(db):
+    """Inclui negócios do esquema anterior sem apagar dados nem presumir cobertura."""
+    with db:
+        for nome, seq in db.execute('''SELECT instrumento,trade_seq FROM negocios
+                                       WHERE trade_seq>0 ORDER BY instrumento,trade_seq''').fetchall():
+            _registrar_sequencia(db, nome, seq)
+
+
+def salvar_evento_livro(db, sessao, nome, canal, mensagem, instante, erro=None):
+    """Confirma o evento integral antes de disponibilizar seu estado reconstruído."""
+    salvar_eventos_livros(db, [(sessao, nome, canal, mensagem, instante, erro)])
+
+
+def salvar_eventos_livros(db, eventos):
+    """Um COMMIT para o lote, mantendo cada mensagem original e sua ordem."""
+    with db:
+        for sessao, nome, canal, mensagem, instante, erro in eventos:
+            db.execute('''INSERT INTO mensagens_mercado(sessao,instrumento,canal,recebido_ms,mensagem,erro)
+                          VALUES (?,?,?,?,?,?)''', (sessao, nome, canal, instante, mensagem, erro))
+            if erro:
+                db.execute('INSERT INTO lacunas_livros(sessao,instrumento,detectada_ms,detalhe) VALUES (?,?,?,?)',
+                           (sessao, nome, instante, erro))
+
+
+def registrar_sessao_livros(db, sessao, motivo=None):
+    with db:
+        if motivo is None:
+            anteriores = db.execute('SELECT sessao FROM sessoes_livros WHERE fim_ms IS NULL').fetchall()
+            for (anterior,) in anteriores:
+                db.execute('UPDATE sessoes_livros SET fim_ms=?,motivo=? WHERE sessao=?',
+                           (agora_ms(), 'Encerramento sem confirmação', anterior))
+                db.execute('INSERT INTO lacunas_livros(sessao,detectada_ms,detalhe) VALUES (?,?,?)',
+                           (anterior, agora_ms(), 'Sessão anterior interrompida; continuidade não comprovada'))
+            db.execute('INSERT INTO sessoes_livros(sessao,inicio_ms) VALUES (?,?)', (sessao, agora_ms()))
+        else:
+            db.execute('UPDATE sessoes_livros SET fim_ms=?,motivo=? WHERE sessao=?', (agora_ms(), motivo, sessao))
+            db.execute('INSERT INTO lacunas_livros(sessao,detectada_ms,detalhe) VALUES (?,?,?)',
+                       (sessao, agora_ms(), motivo))
+
+
+def consultar_integridade(db):
+    return {'lacunas_sequencia': db.execute('SELECT COUNT(*) FROM lacunas_sequencia').fetchone()[0],
+            'negocios_faltantes': db.execute('SELECT COALESCE(SUM(fim-inicio+1),0) FROM lacunas_sequencia').fetchone()[0],
+            'lacunas_livros': db.execute('SELECT COUNT(*) FROM lacunas_livros').fetchone()[0],
+            'negocios_sem_sequencia': db.execute('SELECT COUNT(*) FROM negocios WHERE trade_seq IS NULL OR trade_seq<1').fetchone()[0]}
+
+
+def recuperar_sequencia(db, nome, inicio, fim, *, fetch=None, interromper=None, verificar_espaco=None):
+    """Nunca considera has_more=false como prova de uma sequência completa."""
+    if fetch is None:
+        def fetch(parametros):
+            url = 'https://history.deribit.com/api/v2/public/get_last_trades_by_instrument?' + urlencode(parametros)
+            with urlopen(url, timeout=15) as resposta:
+                payload = json.load(resposta)
+            if not isinstance(payload, dict) or payload.get('error') is not None:
+                raise RuntimeError('Erro da API de recuperação por sequência')
+            return payload.get('result')
+    for primeiro in range(inicio, fim + 1, 1000):
+        if interromper is not None and interromper.is_set():
+            raise RuntimeError('Recuperação interrompida')
+        ultimo = min(fim, primeiro + 999)
+        resultado = fetch({'instrument_name': nome, 'start_seq': primeiro, 'end_seq': ultimo,
+                           'count': 1000, 'sorting': 'asc'})
+        if not isinstance(resultado, dict) or not isinstance(resultado.get('trades'), list):
+            raise ValueError('Resposta de recuperação por sequência inválida')
+        itens = resultado['trades']
+        if any(not isinstance(i, dict) or i.get('instrument_name') != nome
+               or type(i.get('trade_seq')) is not int or not primeiro <= i['trade_seq'] <= ultimo for i in itens):
+            raise ValueError('Negócio fora da sequência solicitada')
+        if verificar_espaco is not None:
+            verificar_espaco()
+        salvar_negocios(db, itens, agora_ms())
+        if db.execute('''SELECT 1 FROM lacunas_sequencia WHERE instrumento=?
+                         AND inicio<=? AND fim>=?''', (nome, ultimo, primeiro)).fetchone():
+            raise RuntimeError('Sequências ainda ausentes; recuperação permanece pendente')
+        time.sleep(0.1)
 
 
 def salvar_livros(db, retratos, esperados, instante):

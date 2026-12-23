@@ -13,8 +13,11 @@ import websockets
 
 from coleta_opcoes import (DATABASE, abrir_banco, agora_ms, consultar_catalogo,
                            consultar_resumos, registrar_evento, salvar_cotacoes,
-                           salvar_instrumentos, salvar_negocios, recuperar_intervalo, salvar_livros)
+                           salvar_instrumentos, salvar_negocios, recuperar_intervalo, salvar_livros,
+                           salvar_eventos_livros, registrar_sessao_livros, auditar_sequencias,
+                           consultar_integridade, recuperar_sequencia)
 from monitor_livros import MonitorLivros
+from fluxo_deribit import Autenticacao
 
 LOG = logging.getLogger(__name__)
 WEBSOCKET = 'wss://www.deribit.com/ws/api/v2'
@@ -23,6 +26,7 @@ WEBSOCKET = 'wss://www.deribit.com/ws/api/v2'
 class MonitorOpcoes:
     def __init__(self, banco=DATABASE, intervalo=15):
         self.banco = Path(banco)
+        self._banco_iniciado = False
         self.intervalo = intervalo
         self.catalogo = []
         self.pendentes_catalogo = {}
@@ -36,13 +40,20 @@ class MonitorOpcoes:
         self.interromper = threading.Event()
         self.dono = uuid.uuid4().hex
         self.livros = MonitorLivros(self)
+        self.situacao.update(intervalo_feed=self.livros.autenticacao.intervalo,
+                            autenticacao_necessaria=self.livros.autenticacao.intervalo != 'raw',
+                            lacunas_sequencia=None, negocios_faltantes=None, lacunas_livros=None,
+                            negocios_sem_sequencia=None,
+                            limite='Cobertura anterior desconhecida; interrupções do livro não são recuperáveis pela API pública')
 
     def _executar(self, funcao, *args, **kwargs):
-        db = abrir_banco(self.banco)
+        db = abrir_banco(self.banco, inicializar=not self._banco_iniciado)
+        self._banco_iniciado = True
         try:
-            if funcao in (salvar_cotacoes, salvar_negocios, salvar_instrumentos, recuperar_intervalo, salvar_livros):
+            if funcao in (salvar_cotacoes, salvar_negocios, salvar_instrumentos, recuperar_intervalo, salvar_livros,
+                           salvar_eventos_livros, registrar_sessao_livros, recuperar_sequencia):
                 self._verificar_espaco()
-            if funcao is recuperar_intervalo:
+            if funcao in (recuperar_intervalo, recuperar_sequencia):
                 kwargs['verificar_espaco'] = self._verificar_espaco
             return funcao(db, *args, **kwargs)
         finally:
@@ -66,6 +77,8 @@ class MonitorOpcoes:
                     raise RuntimeError('Outro monitor já está usando este banco')
         self.obter_lease = obter_lease
         await asyncio.to_thread(self._executar, obter_lease)
+        await asyncio.to_thread(self._executar, auditar_sequencias)
+        self.situacao.update(await asyncio.to_thread(self._executar, consultar_integridade))
         def ultimo(db):
             row = db.execute("SELECT MAX(timestamp_ms) FROM eventos WHERE tipo='checkpoint_feed'").fetchone()
             return row[0]
@@ -94,9 +107,11 @@ class MonitorOpcoes:
             await asyncio.sleep(15)
             try:
                 await asyncio.to_thread(self._executar, self.obter_lease)
+                self.situacao.update(await asyncio.to_thread(self._executar, consultar_integridade))
                 if self.recuperacao is None and self.situacao['negocios_conectado']:
                     def ha_lacunas(db):
-                        return db.execute('SELECT 1 FROM lacunas WHERE recuperada=0 LIMIT 1').fetchone() is not None
+                        return (db.execute('SELECT 1 FROM lacunas WHERE recuperada=0 LIMIT 1').fetchone() is not None
+                                or db.execute('SELECT 1 FROM lacunas_sequencia LIMIT 1').fetchone() is not None)
                     if await asyncio.to_thread(self._executar, ha_lacunas):
                         self.recuperacao = asyncio.create_task(self._recuperar())
             except Exception as exc:
@@ -146,19 +161,33 @@ class MonitorOpcoes:
             await asyncio.sleep(max(0.1, self.intervalo - (time.monotonic() - inicio)))
 
     async def _negocios(self):
-        canais = ['trades.option.any.100ms',
+        autenticacao = Autenticacao()
+        canais = [f'trades.option.any.{autenticacao.intervalo}',
+                  f'trades.BTC-PERPETUAL.{autenticacao.intervalo}',
                   'instrument.creation.option.any']
         while True:
             try:
                 async with websockets.connect(WEBSOCKET, open_timeout=15, ping_interval=20, ping_timeout=20) as ws:
+                    await autenticacao.iniciar(ws)
                     await ws.send(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'public/subscribe',
                                               'params': {'channels': canais}}))
-                    async for raw in ws:
+                    prazo_assinatura = time.monotonic() + 15
+                    while True:
+                        await autenticacao.verificar(ws)
+                        if prazo_assinatura is not None and time.monotonic() >= prazo_assinatura:
+                            raise TimeoutError('Assinatura de negócios sem confirmação em 15 segundos')
+                        try:
+                            raw = await asyncio.wait_for(ws.recv(), 1)
+                        except TimeoutError:
+                            continue
                         mensagem = json.loads(raw)
+                        if autenticacao.resposta(mensagem):
+                            continue
                         if mensagem.get('id') == 1:
                             if mensagem.get('error') or set(mensagem.get('result', [])) != set(canais):
                                 raise RuntimeError(f'Subscrição incompleta: {mensagem}')
                             self.situacao['negocios_conectado'] = True
+                            prazo_assinatura = None
                             instante = agora_ms()
                             if self.checkpoint is not None:
                                 def inserir_lacuna(db):
@@ -175,7 +204,7 @@ class MonitorOpcoes:
                             continue
                         params = mensagem.get('params', {})
                         canal, dados = params.get('channel', ''), params.get('data')
-                        if canal.startswith('trades.option.'):
+                        if canal.startswith(('trades.option.', 'trades.BTC-PERPETUAL.')):
                             if (not isinstance(dados, list) or any(not isinstance(item, dict)
                                     or not isinstance(item.get('instrument_name'), str) for item in dados)):
                                 raise ValueError('Evento de negócios inválido')
@@ -184,7 +213,11 @@ class MonitorOpcoes:
                                           and isinstance(item.get('instrument_name'), str)
                                           and item['instrument_name'].startswith(('BTC-', 'BTC_'))]
                             if relevantes:
-                                await asyncio.to_thread(self._executar, salvar_negocios, relevantes, instante)
+                                await asyncio.to_thread(self._executar, salvar_negocios, relevantes, instante,
+                                                        mensagem=raw, sessao=self.dono)
+                                self.situacao.update(await asyncio.to_thread(self._executar, consultar_integridade))
+                                if self.situacao['lacunas_sequencia'] and self.recuperacao is None:
+                                    self.recuperacao = asyncio.create_task(self._recuperar())
                                 self.situacao['ultimo_negocio_recebido_ms'] = instante
                             if self.checkpoint is None or instante - self.checkpoint >= 15000:
                                 await asyncio.to_thread(self._executar, registrar_evento, 'checkpoint_feed', 'Negócios gravados')
@@ -205,22 +238,47 @@ class MonitorOpcoes:
     async def _recuperar(self):
         self.situacao['recuperacao'] = 'em andamento'
         try:
+            erros = []
             def proxima(db):
                 return db.execute('SELECT id, inicio_ms, fim_ms FROM lacunas WHERE recuperada=0 ORDER BY id LIMIT 1').fetchone()
             while not self.interromper.is_set():
                 lacuna = await asyncio.to_thread(self._executar, proxima)
                 if lacuna is None:
-                    self.situacao['recuperacao'] = 'nenhuma lacuna pendente; publicações tardias podem existir'
                     break
                 identificador, inicio, fim = lacuna
                 moedas = {'BTC', 'USDC'} | {item.get('settlement_currency') for item in self.catalogo}
-                for moeda in sorted(x for x in moedas if isinstance(x, str) and x):
-                    await asyncio.to_thread(self._executar, recuperar_intervalo, moeda, inicio, fim,
-                                            interromper=self.interromper)
+                try:
+                    for moeda in sorted(x for x in moedas if isinstance(x, str) and x):
+                        await asyncio.to_thread(self._executar, recuperar_intervalo, moeda, inicio, fim,
+                                                interromper=self.interromper)
+                except Exception as exc:
+                    erros.append(f'Intervalo temporal: {type(exc).__name__}: {exc}')
+                    def falhar(db):
+                        with db:
+                            db.execute('UPDATE lacunas SET erro=? WHERE id=?', (erros[-1], identificador))
+                    await asyncio.to_thread(self._executar, falhar)
+                    break  # A falha temporal não impede recuperar sequências conhecidas.
                 def concluir(db):
                     with db:
                         db.execute('UPDATE lacunas SET recuperada=1, erro=NULL WHERE id=?', (identificador,))
                 await asyncio.to_thread(self._executar, concluir)
+            # Reconsulta cada faixa pendente, inclusive negócios com publicação tardia.
+            # Uma página vazia jamais elimina a faixa faltante.
+            def sequencias(db):
+                return db.execute('SELECT instrumento,inicio,fim FROM lacunas_sequencia ORDER BY instrumento,inicio').fetchall()
+            for nome, inicio, fim in await asyncio.to_thread(self._executar, sequencias):
+                if self.interromper.is_set():
+                    break
+                try:
+                    await asyncio.to_thread(self._executar, recuperar_sequencia, nome, inicio, fim,
+                                            interromper=self.interromper)
+                except Exception as exc:
+                    erros.append(f'{nome}: {type(exc).__name__}: {exc}')
+            self.situacao.update(await asyncio.to_thread(self._executar, consultar_integridade))
+            if erros:
+                raise RuntimeError('; '.join(erros[:5]))
+            self.situacao['recuperacao'] = ('sequências verificadas no intervalo observado; histórico anterior desconhecido'
+                                           if not self.situacao['lacunas_sequencia'] else 'sequências pendentes')
         except Exception as exc:
             self.situacao['recuperacao'] = 'falhou; lacuna não resolvida'
             await self._evento('falha_recuperacao', f'{type(exc).__name__}: {exc}')

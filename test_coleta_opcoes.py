@@ -42,7 +42,7 @@ class ColetaOpcoesTests(unittest.TestCase):
                                    'creation_timestamp': 9}],
                         {self.item['instrument_name']}, 10)
         negocio = {'instrument_name': self.item['instrument_name'], 'trade_id': '1',
-                   'timestamp': 12, 'direction': 'buy', 'price': 0.01, 'amount': 0.1}
+                   'timestamp': 12, 'trade_seq': 1, 'direction': 'buy', 'price': 0.01, 'amount': 0.1}
         salvar_negocios(self.db, [negocio, negocio], 20)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM cotacoes').fetchone()[0], 1)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM negocios').fetchone()[0], 1)
@@ -71,7 +71,7 @@ class ColetaOpcoesTests(unittest.TestCase):
     @patch('coleta_opcoes.time.sleep')
     def test_recuperacao_subdivide_intervalo_sem_pular_timestamp(self, _sleep):
         negocio = {'instrument_name': self.item['instrument_name'], 'trade_id': '1',
-                   'timestamp': 11, 'direction': 'buy', 'price': 0.01, 'amount': 0.1}
+                   'timestamp': 11, 'trade_seq': 1, 'direction': 'buy', 'price': 0.01, 'amount': 0.1}
         def fetch(p):
             if p['start_timestamp'] == 10 and p['end_timestamp'] == 13:
                 return {'trades': [negocio], 'has_more': True}

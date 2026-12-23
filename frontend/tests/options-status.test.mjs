@@ -21,10 +21,15 @@ test('estado da coleta indica cobertura completa, lacuna e indisponibilidade', a
   component.paths = Module._nodeModulePaths(process.cwd());
   component._compile(bundle.outputFiles[0].text, import.meta.filename);
   const status = { monitor: { negocios_conectado: true, cotacoes_ms: Date.now(), resumos_ausentes: 0,
-    recuperacao: 'nenhuma lacuna pendente', erro: null },
+    recuperacao: 'sequências verificadas', erro: null, historico_completo: true,
+    autenticacao_necessaria: false, lacunas_sequencia: 0, lacunas_livros: 0 },
   livros: { conectado: true, esperados: 2, validos: 2, coletado_ms: Date.now(), erro: null } };
   for (const [response, expected] of [
     [{ ok: true, json: async () => status }, 'Opções: coletando'],
+    ...[
+      { historico_completo: false }, { autenticacao_necessaria: true },
+      { lacunas_sequencia: 1 }, { lacunas_livros: 1 },
+    ].map(change => [{ ok: true, json: async () => ({ ...status, monitor: { ...status.monitor, ...change } }) }, 'Opções: verificar coleta']),
     [{ ok: true, json: async () => ({ ...status, livros: { ...status.livros, validos: 1 } }) }, 'Opções: verificar coleta'],
     [{ ok: false }, 'Opções: verificar coleta'],
   ]) {

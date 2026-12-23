@@ -52,7 +52,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   };
   globalThis.fetch = async (url, options) => {
     if (url === '/api/monitor-opcoes/status') {
-      return { ok: true, json: async () => ({ monitor: { negocios_conectado: true, cotacoes_ms: Date.now(), resumos_ausentes: 0, recuperacao: 'nenhuma lacuna pendente', erro: null }, livros: { conectado: true, esperados: 2, validos: 2, coletado_ms: Date.now(), erro: null } }) };
+      return { ok: true, json: async () => ({ monitor: { negocios_conectado: true, cotacoes_ms: Date.now(), resumos_ausentes: 0, recuperacao: 'sequências verificadas', erro: null, historico_completo: false, autenticacao_necessaria: true, lacunas_sequencia: 0, lacunas_livros: 0 }, livros: { conectado: true, esperados: 2, validos: 2, coletado_ms: Date.now(), erro: null } }) };
     }
     if (url === '/api/layout') {
       if (options?.method === 'PUT') persisted = { ...JSON.parse(options.body), revision: persisted.revision + 1 };
@@ -80,7 +80,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(requests[0].resolution, '1D');
   assert.equal(batches.at(-1).at(-1).time, daily);
   assert.equal(window.document.querySelector('.identity strong').textContent, 'BTC Deribit');
-  assert.match(window.document.querySelector('.options-status').textContent, /Opções: coletando/);
+  assert.match(window.document.querySelector('.options-status').textContent, /Opções: verificar coleta/);
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.56), '1.235');
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.12), '1.234');
   window.SVGElement.prototype.setPointerCapture = function () {};

@@ -45,6 +45,8 @@ class Livro:
             raise LivroInvalido('Identificação ou horário inválido')
         if tipo == 'change' and (not self.valido or evento.get('prev_change_id') != self.change_id):
             raise LivroInvalido('Lacuna na sequência do livro')
+        if tipo == 'change' and (novo_id <= self.change_id or timestamp < self.timestamp):
+            raise LivroInvalido('Sequência ou horário do livro regrediu')
         alteracoes = {}
         for lado in ('bids', 'asks'):
             niveis = evento.get(lado)
@@ -60,16 +62,24 @@ class Livro:
                 if tipo == 'snapshot' and acao != 'new':
                     raise LivroInvalido('Ação inválida em snapshot')
                 alteracoes[lado].append((acao, preco, quantidade))
-        if tipo == 'snapshot':
-            self.bids = {}
-            self.asks = {}
+        novos = {'bids': {} if tipo == 'snapshot' else self.bids.copy(),
+                 'asks': {} if tipo == 'snapshot' else self.asks.copy()}
         for lado, niveis in alteracoes.items():
-            destino = getattr(self, lado)
+            destino = novos[lado]
             for acao, preco, quantidade in niveis:
+                if acao == 'new' and preco in destino:
+                    raise LivroInvalido('Criação de nível já existente')
+                if acao in ('change', 'delete') and preco not in destino:
+                    raise LivroInvalido('Alteração de nível inexistente')
                 if acao == 'delete':
-                    destino.pop(preco, None)
+                    if quantidade != 0:
+                        raise LivroInvalido('Exclusão de nível com quantidade diferente de zero')
+                    del destino[preco]
                 else:
                     destino[preco] = quantidade
+        if novos['bids'] and novos['asks'] and max(novos['bids']) > min(novos['asks']):
+            raise LivroInvalido('Livro cruzado: bid superior ao ask')
+        self.bids, self.asks = novos['bids'], novos['asks']
         self.change_id = novo_id
         self.timestamp = timestamp
         self.valido = True
