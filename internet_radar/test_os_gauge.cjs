@@ -40,3 +40,15 @@ test('OS gauges display valid samples when the historical peak exceeds the alert
   assert.equal(context.osGaugeZones({peak_pct: 10, medium_pct: 15, critical_pct: 9}), null);
   assert.ok(context.osGaugeZones({peak_pct: 100, medium_pct: 9, critical_pct: 15}));
 });
+
+test('all OS cards use 15% and 22% drop boundaries', () => {
+  const context = vm.createContext({});
+  vm.runInContext(script.slice(start, end), context);
+  const limits = {medium_pct: 15, critical_pct: 22};
+  assert.equal(context.osAlertLevel(12.87, limits), 0);
+  assert.equal(context.osAlertLevel(14.999, limits), 0);
+  assert.equal(context.osAlertLevel(15, limits), 1);
+  assert.equal(context.osAlertLevel(21.999, limits), 1);
+  assert.equal(context.osAlertLevel(22, limits), 2);
+  assert.ok(Math.abs(context.osGaugeScore(0.8713, 1) - 46.56) < 0.01);
+});

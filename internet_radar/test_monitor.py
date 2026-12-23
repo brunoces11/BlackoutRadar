@@ -427,9 +427,9 @@ class MonitorTests(unittest.TestCase):
         stored = self.conn.execute("SELECT * FROM os_calibration").fetchone()
         limits = json.loads(stored["limits_json"])
         self.assertAlmostEqual(limits["WINDOWS"]["peak_pct"], 10)
-        self.assertEqual(limits["WINDOWS"]["medium_pct"], 11.0)
+        self.assertEqual(limits["WINDOWS"]["medium_pct"], 15.0)
         self.assertEqual(limits["WINDOWS"]["critical_pct"], 22.0)
-        self.assertTrue(all(item["medium_pct"] == 11.0 and item["critical_pct"] == 22.0
+        self.assertTrue(all(item["medium_pct"] == 15.0 and item["critical_pct"] == 22.0
                             for item in limits.values()))
         self.assertEqual(json.loads(stored["response_json"]), data)
         self.assertEqual(osmon.collect(client, NOW), [])
@@ -459,20 +459,37 @@ class MonitorTests(unittest.TestCase):
 
     def test_fixed_threshold_migration_preserves_existing_alert_history(self):
         initial = fixture()
-        initial["recent"]["WINDOWS"][-1] = .43
+        initial["recent"]["WINDOWS"][-1] = .42
         client = Mock(conn=self.conn, get=Mock(return_value=initial))
         osmon.collect(client, NOW)
         existing = radar.pending_notifications(self.conn)
         self.assertEqual(len(existing), 1)
-        self.conn.execute("UPDATE os_calibration SET method='OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_FIXED_9_15PCT_V1'")
+        episodes_before = [tuple(row) for row in self.conn.execute('SELECT * FROM os_episodes')]
+        samples_before = [tuple(row) for row in self.conn.execute('SELECT * FROM os_samples')]
+        old_limits = json.loads(self.conn.execute('SELECT limits_json FROM os_calibration').fetchone()[0])
+        for item in old_limits.values():
+            item['medium_pct'] = 11.0
+        self.conn.execute("UPDATE os_calibration SET method=?,limits_json=?", ('OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_FIXED_11_22PCT_V1', json.dumps(old_limits)))
         self.conn.commit()
         self.assertEqual(osmon.collect(client, NOW), [])
         self.assertEqual(radar.pending_notifications(self.conn), existing)
+        self.assertEqual([tuple(row) for row in self.conn.execute('SELECT * FROM os_episodes')], episodes_before)
+        self.assertEqual([tuple(row) for row in self.conn.execute('SELECT * FROM os_samples')], samples_before)
         status = osmon.status(self.conn, NOW)
         self.assertEqual(status["method"], osmon.METHOD)
-        self.assertTrue(all(item["limits"]["medium_pct"] == 11.0 and
+        self.assertTrue(all(item["limits"]["medium_pct"] == 15.0 and
                             item["limits"]["critical_pct"] == 22.0
                             for item in status["systems"]))
+
+    def test_os_new_thresholds_apply_to_all_systems(self):
+        limits = {'medium_pct': osmon.MEDIUM_DROP_PCT, 'critical_pct': osmon.CRITICAL_DROP_PCT}
+        for system in osmon.SYSTEMS:
+            for index, (drop, level) in enumerate(((12.87, 0), (14.99, 0), (15, 1), (21.99, 1), (22, 2))):
+                hour = NOW + index * osmon.HOUR
+                sample = {'current': 1-drop/100, 'baseline': 1, 'drop_pct': drop, 'controls': []}
+                osmon.record_sample(self.conn, system, hour, sample, limits, hour, hour)
+                actual = self.conn.execute('SELECT level FROM os_samples WHERE os=? AND hour=?', (system, osmon.stamp(hour))).fetchone()[0]
+                self.assertEqual(actual, level, (system, drop))
 
     def test_existing_latest_sample_becomes_unavailable_if_api_withdraws_it(self):
         data = fixture()
@@ -543,7 +560,7 @@ class MonitorTests(unittest.TestCase):
         self.conn.execute("UPDATE os_calibration SET method='OS_WEEKLY_MEDIAN_4_V1'")
         self.conn.commit()
         later = fixture(NOW + 3*osmon.HOUR)
-        later["recent"]["WINDOWS"][-2:] = [.43, .38]
+        later["recent"]["WINDOWS"][-2:] = [.42, .38]
         client.get.side_effect = [initial, later]
         ids = osmon.collect(client, NOW + 3*osmon.HOUR)
         self.assertEqual(len(ids), 2)
@@ -554,7 +571,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_fixing_calibration_preserves_existing_episodes_and_queue(self):
         initial = fixture()
-        initial["recent"]["WINDOWS"][-1] = .43
+        initial["recent"]["WINDOWS"][-1] = .42
         client = Mock(conn=self.conn, get=Mock(return_value=initial))
         osmon.collect(client, NOW)
         self.conn.execute("UPDATE os_calibration SET method='OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_V1'")
