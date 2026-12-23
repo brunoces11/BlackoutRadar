@@ -63,3 +63,14 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .drawing-settings .drawing-line-options button { width: 76px; height: 25px; color: #dbe3ed; }
 .drawing-line-options button[aria-checked="true"] { background: #263648; }
 .drawing-line-options svg { width: 64px; height: 12px; }
+.drawing-color-menu { position: relative; }
+.drawing-settings .drawing-color-trigger { width: 26px; height: 26px; background: #263648; }
+.drawing-color-trigger span { width: 16px; height: 16px; border: 1px solid #aebac9; border-radius: 3px; }
+.drawing-color-panel { position: absolute; top: calc(100% + 4px); left: 0; z-index: 2; width: 220px; padding: 10px; border: 1px solid #36475a; border-radius: 5px; background: #17212e; }
+.drawing-color-swatches, .drawing-gray-swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
+.drawing-gray-swatches { margin-top: 8px; }
+.drawing-settings .drawing-color-panel button { width: 26px; height: 24px; padding: 0; border: 1px solid #526174; border-radius: 3px; }
+.drawing-color-panel button[aria-pressed="true"] { outline: 2px solid #7db5ff; outline-offset: 1px; }
+.drawing-settings .drawing-opacity { display: flex; gap: 5px; margin-top: 10px; }
+.drawing-settings .drawing-opacity input[type="range"] { flex: 1; min-width: 0; height: auto; accent-color: #7db5ff; }
+.drawing-settings .drawing-opacity input[type="number"] { width: 42px; height: 23px; padding: 2px; color: #dbe3ed; background: #263648; border: 1px solid #526174; border-radius: 3px; font: inherit; }

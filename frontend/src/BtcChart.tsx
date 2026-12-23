@@ -159,11 +159,11 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     const time = Math.round(candles[left].time + (logical - left) * (candles[left + 1].time - candles[left].time));
     return Number.isFinite(time) && Number.isFinite(price) ? { time, price } : null;
   };
-  const createDrawing = (tool: DrawingTool, first: Anchor, second: Anchor): Drawing => ({ id: crypto.randomUUID(), tool, first, second, color: '#7db5ff', line_width: 2, line_style: 'solid' });
+  const createDrawing = (tool: DrawingTool, first: Anchor, second: Anchor): Drawing => ({ id: crypto.randomUUID(), tool, first, second, color: '#7db5ff', opacity: 100, line_width: 2, line_style: 'solid' });
   const commit = (item: Drawing) => { onDrawingsChange(current => [...current, item]); draft.current = null; setPreview(null); completeRef.current(); };
   const updatePreview = (event: React.PointerEvent<SVGSVGElement>) => {
     const anchor = toAnchor(event), tool = toolRef.current;
-    if (tool && anchor && (draft.current || tool === 'horizontal')) setPreview({ id: 'preview', tool, first: draft.current ?? anchor, second: anchor, color: '#7db5ff', line_width: 2, line_style: 'solid' });
+    if (tool && anchor && (draft.current || tool === 'horizontal')) setPreview({ id: 'preview', tool, first: draft.current ?? anchor, second: anchor, color: '#7db5ff', opacity: 100, line_width: 2, line_style: 'solid' });
   };
   const startCreate = (event: React.PointerEvent<SVGSVGElement>) => {
     if (event.button !== 0 || !toolRef.current) return;
@@ -233,13 +233,14 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
         const dash = drawing.line_style === 'dashed' ? '6 4' : drawing.line_style === 'dotted' ? '2 3' : drawing.line_style === 'long-dashed' ? '12 5' : undefined;
         const selected = selectedId === item.id, hit = (handle = 'body') => (event: React.PointerEvent<SVGElement>) => startMove(event, drawing, handle);
         const line = (x1: number, y1: number, x2: number, y2: number, key: string) => <g key={key}><line x1={x1} y1={y1} x2={x2} y2={y2} /><line className="drawing-hit" x1={x1} y1={y1} x2={x2} y2={y2} onPointerDown={hit()} /></g>;
-        return <g key={item.id} className={item.id === 'preview' ? 'drawing-preview' : undefined} stroke={drawing.color} strokeWidth={drawing.line_width} strokeDasharray={dash} clipPath={`url(#drawing-clip-${item.id})`} opacity={item.id === 'preview' ? 0.7 : 1}>
+        const alpha = (drawing.opacity ?? 100) / 100 * (item.id === 'preview' ? 0.7 : 1);
+        return <g key={item.id} className={item.id === 'preview' ? 'drawing-preview' : undefined} stroke={drawing.color} strokeWidth={drawing.line_width} strokeDasharray={dash} clipPath={`url(#drawing-clip-${item.id})`} strokeOpacity={alpha} fillOpacity={alpha}>
           <clipPath id={`drawing-clip-${item.id}`}><rect x="0" y="0" width={item.width} height={item.height} /></clipPath>
           {item.tool === 'trend' && line(item.x1, item.y1, item.x2, item.y2, 'trend')}
           {item.tool === 'horizontal' && line(0, item.y1, item.width, item.y1, 'horizontal')}
-          {item.tool === 'rectangle' && <><rect className="drawing-rect" x={Math.min(item.x1, item.x2)} y={Math.min(item.y1, item.y2)} width={Math.abs(item.x2 - item.x1)} height={Math.abs(item.y2 - item.y1)} fill={drawing.color} fillOpacity="0.12" onPointerDown={hit()} /><text x={Math.min(item.x1, item.x2) + 4} y={Math.min(item.y1, item.y2) + 14} stroke="none">{item.change === null ? '—' : `${item.change >= 0 ? '+' : ''}${item.change.toFixed(2)}%`}</text></>}
+          {item.tool === 'rectangle' && <><rect className="drawing-rect" x={Math.min(item.x1, item.x2)} y={Math.min(item.y1, item.y2)} width={Math.abs(item.x2 - item.x1)} height={Math.abs(item.y2 - item.y1)} fill={drawing.color} fillOpacity={0.12 * alpha} onPointerDown={hit()} /><text x={Math.min(item.x1, item.x2) + 4} y={Math.min(item.y1, item.y2) + 14} stroke="none">{item.change === null ? '—' : `${item.change >= 0 ? '+' : ''}${item.change.toFixed(2)}%`}</text></>}
           {item.tool === 'fibonacci' && [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1].map(level => { const y = item.y1 + (item.y2 - item.y1) * level; return <g key={level}>{line(Math.min(item.x1, item.x2), y, Math.max(item.x1, item.x2), y, String(level))}<text x={Math.min(item.x1, item.x2) + 3} y={y - 3} stroke="none">{(level * 100).toFixed(1)}%</text></g>; })}
-          {selected && item.tool !== 'horizontal' && [[item.x1,item.y1,'first'],[item.x2,item.y2,'second'], ...(item.tool === 'rectangle' ? [[item.x2,item.y1,'top-right'],[item.x1,item.y2,'bottom-left']] : [])].map(([x,y,handle]) => <circle key={String(handle)} className="drawing-handle" cx={Number(x)} cy={Number(y)} r="5" strokeDasharray="none" onPointerDown={hit(String(handle))} />)}
+          {selected && item.tool !== 'horizontal' && [[item.x1,item.y1,'first'],[item.x2,item.y2,'second'], ...(item.tool === 'rectangle' ? [[item.x2,item.y1,'top-right'],[item.x1,item.y2,'bottom-left']] : [])].map(([x,y,handle]) => <circle key={String(handle)} className="drawing-handle" cx={Number(x)} cy={Number(y)} r="5" strokeOpacity="1" fillOpacity="1" strokeDasharray="none" onPointerDown={hit(String(handle))} />)}
         </g>;
       })}
     </svg>

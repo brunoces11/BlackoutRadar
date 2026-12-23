@@ -26,6 +26,7 @@ class Drawing(BaseModel):
     second: Anchor
     id: str = Field(default_factory=lambda: str(uuid.uuid4()), min_length=1, max_length=80)
     color: str = Field(default='#7db5ff', pattern=r'^#[0-9a-fA-F]{6}$')
+    opacity: int = Field(default=100, ge=0, le=100)
     line_width: int = Field(default=2, ge=1, le=6)
     line_style: Literal['solid', 'dashed', 'dotted', 'long-dashed'] = 'solid'
 

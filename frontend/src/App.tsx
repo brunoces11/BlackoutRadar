@@ -12,14 +12,17 @@ const lineStyles: { value: Drawing['line_style']; label: string; dash?: string }
   { value: 'dotted', label: 'Linha pontilhada', dash: '2 3' },
   { value: 'long-dashed', label: 'Linha com tracejado longo', dash: '12 5' },
 ];
+const drawingColors = ['#ff0000', '#ff8000', '#ffff00', '#80ff00', '#00ff00', '#00ff80', '#00ffff', '#0080ff', '#0000ff', '#8000ff', '#ff00ff', '#ff0080'];
+const grayColors = ['#000000', '#333333', '#666666', '#999999', '#cccccc', '#ffffff'];
 
 export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [lineMenuOpen, setLineMenuOpen] = useState(false);
+  const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [drawingTool, setDrawingTool] = useState<DrawingTool | null>(null);
   const [toolbarOffset, setToolbarOffset] = useState({ x: 0, y: 0 });
   const toolbarDrag = useRef<{ pointerId: number; x: number; y: number; offsetX: number; offsetY: number } | null>(null);
-  useEffect(() => { setLineMenuOpen(false); }, [selectedId]);
+  useEffect(() => { setLineMenuOpen(false); setColorMenuOpen(false); }, [selectedId]);
   const { layout, update: updateLayout, message: layoutMessage, retryLoad } = useLayout();
   const resolution = layout?.resolution ?? '1D';
   const timeZone = layout?.time_zone ?? 'UTC';
@@ -168,12 +171,19 @@ export default function App() {
       {layout.drawings.find(item => item.id === selectedId) && (() => {
         const selected = layout.drawings.find(item => item.id === selectedId)!;
         const change = (patch: Partial<Drawing>) => { setSelectedId(selected.id); updateLayout(current => ({ drawings: current.drawings.map(item => item.id === selected.id ? { ...item, ...patch } : item) })); };
-        return <div className="drawing-settings" role="toolbar" aria-label="Configurações do desenho" style={{ transform: `translate(calc(-50% + ${toolbarOffset.x}px), ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setLineMenuOpen(false); } }}>
+        return <div className="drawing-settings" role="toolbar" aria-label="Configurações do desenho" style={{ transform: `translate(calc(-50% + ${toolbarOffset.x}px), ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setLineMenuOpen(false); setColorMenuOpen(false); } }}>
           <span className="drawing-settings-drag" aria-label="Arrastar barra de configurações" title="Arrastar barra de configurações" onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); toolbarDrag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, offsetX: toolbarOffset.x, offsetY: toolbarOffset.y }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={event => { const drag = toolbarDrag.current; if (drag?.pointerId === event.pointerId) setToolbarOffset({ x: drag.offsetX + event.clientX - drag.x, y: drag.offsetY + event.clientY - drag.y }); }} onPointerUp={event => { if (toolbarDrag.current?.pointerId === event.pointerId) toolbarDrag.current = null; }} onPointerCancel={() => { toolbarDrag.current = null; }}><svg viewBox="0 0 8 16" aria-hidden="true"><circle cx="2" cy="3" r="1"/><circle cx="6" cy="3" r="1"/><circle cx="2" cy="8" r="1"/><circle cx="6" cy="8" r="1"/><circle cx="2" cy="13" r="1"/><circle cx="6" cy="13" r="1"/></svg></span>
-          <label>Cor <input aria-label="Cor do desenho" type="color" value={selected.color} onChange={event => change({ color: event.target.value })} /></label>
+          <div className="drawing-color-menu">
+            <button type="button" className="drawing-color-trigger" aria-label="Cor do desenho" title="Cor do desenho" aria-haspopup="dialog" aria-expanded={colorMenuOpen} onClick={() => { setColorMenuOpen(open => !open); setLineMenuOpen(false); }}><span style={{ backgroundColor: selected.color }} /></button>
+            {colorMenuOpen && <div className="drawing-color-panel" role="dialog" aria-label="Paleta de cores">
+              <div className="drawing-color-swatches" aria-label="Cores">{drawingColors.map(color => <button key={color} type="button" aria-label={`Cor ${color}`} aria-pressed={selected.color.toLowerCase() === color} title={color} style={{ backgroundColor: color }} onClick={() => change({ color })} />)}</div>
+              <div className="drawing-gray-swatches" aria-label="Tons de cinza">{grayColors.map(color => <button key={color} type="button" aria-label={`Cor ${color}`} aria-pressed={selected.color.toLowerCase() === color} title={color} style={{ backgroundColor: color }} onClick={() => change({ color })} />)}</div>
+              <label className="drawing-opacity">Opacidade <input type="range" aria-label="Opacidade do desenho" min="0" max="100" step="1" value={selected.opacity ?? 100} onChange={event => change({ opacity: Number(event.target.value) })} /><input type="number" aria-label="Opacidade em porcentagem" min="0" max="100" step="1" value={selected.opacity ?? 100} onChange={event => { const value = event.target.valueAsNumber; if (Number.isFinite(value)) change({ opacity: Math.min(100, Math.max(0, Math.round(value))) }); }} /><span>%</span></label>
+            </div>}
+          </div>
           <label className="drawing-select" title={`Espessura: ${selected.line_width} px`}><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 3h16" strokeWidth="1"/><path d="M2 9h16" strokeWidth="2"/><path d="M2 15h16" strokeWidth="3"/></svg><select aria-label="Espessura da linha" value={selected.line_width} onChange={event => change({ line_width: Number(event.target.value) })}>{[1,2,3,4,5,6].map(width => <option key={width} value={width}>{width} px</option>)}</select></label>
           <div className="drawing-line-menu">
-            <button type="button" className="drawing-line-trigger" aria-label="Tipo de linha" aria-haspopup="menu" aria-expanded={lineMenuOpen} title="Tipo de linha" onClick={() => setLineMenuOpen(open => !open)}><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 6h16"/><path d="M2 12h16" strokeDasharray="3 2"/></svg></button>
+            <button type="button" className="drawing-line-trigger" aria-label="Tipo de linha" aria-haspopup="menu" aria-expanded={lineMenuOpen} title="Tipo de linha" onClick={() => { setLineMenuOpen(open => !open); setColorMenuOpen(false); }}><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 6h16"/><path d="M2 12h16" strokeDasharray="3 2"/></svg></button>
             {lineMenuOpen && <div className="drawing-line-options" role="menu" aria-label="Tipos de linha">{lineStyles.map(style => <button key={style.value} type="button" role="menuitemradio" aria-checked={selected.line_style === style.value} aria-label={style.label} title={style.label} onClick={() => { change({ line_style: style.value }); setLineMenuOpen(false); }}><svg viewBox="0 0 64 12" aria-hidden="true"><path d="M3 6h58" strokeDasharray={style.dash}/></svg></button>)}</div>}
           </div>
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={() => { updateLayout(current => ({ drawings: current.drawings.filter(item => item.id !== selectedId) })); setSelectedId(null); }}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
