@@ -1,0 +1,103 @@
+.target-mode-enabled {
+  cursor: crosshair !important;
+}
+
+.target-mode-layer {
+  inset: 0;
+  pointer-events: none;
+  position: fixed;
+  z-index: 2147483647;
+}
+
+.target-mode-box {
+  background: transparent;
+  border: 2px solid #0ea5e9;
+  box-shadow: 0 0 0 1px rgba(2, 132, 199, 0.35), 0 10px 30px rgba(2, 6, 23, 0.18);
+  box-sizing: border-box;
+  position: fixed;
+}
+
+.target-mode-selected-box {
+  background: rgba(250, 204, 21, 0.16);
+  border: 2px solid #facc15;
+  box-shadow: 0 0 0 1px rgba(202, 138, 4, 0.45), 0 10px 28px rgba(133, 77, 14, 0.2);
+  box-sizing: border-box;
+  position: fixed;
+}
+
+.target-mode-label,
+.target-mode-selected-label {
+  border-radius: 5px;
+  box-shadow: 0 10px 28px rgba(2, 6, 23, 0.35);
+  box-sizing: border-box;
+  font: 700 11px/1 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  letter-spacing: 0;
+  max-width: 320px;
+  overflow: hidden;
+  padding: 5px 8px;
+  pointer-events: none;
+  position: fixed;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  z-index: 2147483647;
+}
+
+.target-mode-label {
+  background: #071016;
+  border: 1px solid rgba(14, 165, 233, 0.55);
+  color: #bae6fd;
+}
+
+.target-mode-selected-label {
+  background: #171104;
+  border: 1px solid rgba(250, 204, 21, 0.58);
+  color: #fef3c7;
+}
+
+.target-mode-badge {
+  background: #06131f;
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  border-radius: 6px;
+  bottom: 16px;
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.28);
+  color: #e0f2fe;
+  font: 600 12px/1.2 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  letter-spacing: 0;
+  padding: 10px 12px;
+  position: fixed;
+  right: 16px;
+}
+
+/* Actual box-model areas: content blue, external margin yellow, padding lilac. */
+.target-mode-spacing {
+  position: fixed;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.target-mode-content { background: rgba(14, 165, 233, 0.18); }
+.target-mode-margin { background: rgba(250, 204, 21, 0.35); }
+.target-mode-padding { background: rgba(192, 132, 252, 0.38); }
+
+.target-mode-metrics {
+  position: fixed;
+  left: 8px;
+  bottom: 64px;
+  max-width: min(440px, calc(100vw - 16px));
+  max-height: calc(100vh - 80px);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #64748b;
+  border-radius: 6px;
+  background: #071016;
+  color: #e2e8f0;
+  font: 500 11px/1.6 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  pointer-events: none;
+  z-index: 2147483647;
+}
+
+.target-mode-metrics-title { font-weight: 700; }
+.target-mode-margin-value { color: #fde047; }
+.target-mode-padding-value { color: #d8b4fe; }

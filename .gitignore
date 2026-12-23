@@ -17,3 +17,5 @@ internet_radar/tzdata/
 internet_radar/tzdata-*.dist-info/
 internet_radar/downloads/
 internet_radar/windows_client/build/
+/frontend/node_modules/
+/frontend/dist/

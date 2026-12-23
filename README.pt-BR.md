@@ -6,6 +6,30 @@
 
 Este repositório contém a automação em Python para coleta de dados de mercado do Bitcoin via APIs públicas (sem necessidade de chaves de autenticação ou cadastro).
 
+## Gráfico local BTC
+
+A interface React apresenta candles fechados de BTC-PERPETUAL da Deribit em intervalos de 15 minutos a uma semana. Os períodos de 15 e 30 minutos consultam a Deribit sob demanda até o último fechamento horário local; os demais usam os CSVs locais, com agregação quando necessário. Os CSVs não são atualizados automaticamente. O Streamlit continua independente.
+
+O período 1H depende de `btc_ohlc_deribit_1h.csv` na raiz do projeto; caso o arquivo não esteja disponível no ambiente, a interface informa que os dados estão indisponíveis.
+
+No PowerShell, com Node.js instalado, prepare o ambiente virtual e as dependências a partir da raiz do projeto:
+
+```powershell
+python -m venv .venv; .\.venv\Scripts\python.exe -m pip install -r requirements.txt; npm --prefix frontend install
+```
+**O que este código faz exatamente?**
+1. Prepara o ambiente Python e instala as dependências da API, do Streamlit e da interface gráfica.
+
+Depois, inicie a interface:
+
+```powershell
+.\iniciar_grafico.ps1
+```
+**O que este código faz exatamente?**
+1. Inicia a API e o front-end localmente e informa o endereço do gráfico; mantenha o terminal aberto.
+
+O endereço esperado é `http://127.0.0.1:5173/`. Se as portas 8765 ou 5173 estiverem ocupadas, o iniciador informa o conflito sem encerrar outros processos.
+
 ## Volume, agressão e Open Interest
 
 O coletor agora adiciona volume explícito em BTC e USD, RVOL de 20 sessões e, nas sessões de fluxo coletadas, volume por agressão compradora/vendedora, delta e CVD. Também mantém um histórico local de snapshots de Open Interest.
