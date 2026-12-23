@@ -6,12 +6,20 @@ import { mergeMinute, subscribeCandles } from './live';
 import { useLayout } from './useLayout';
 
 const stamp = (timestamp: number, timeZone: string) => new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'medium' }).format(new Date(timestamp * 1000));
+const lineStyles: { value: Drawing['line_style']; label: string; dash?: string }[] = [
+  { value: 'solid', label: 'Linha contínua' },
+  { value: 'dashed', label: 'Linha tracejada', dash: '6 4' },
+  { value: 'dotted', label: 'Linha pontilhada', dash: '2 3' },
+  { value: 'long-dashed', label: 'Linha com tracejado longo', dash: '12 5' },
+];
 
 export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [lineMenuOpen, setLineMenuOpen] = useState(false);
   const [drawingTool, setDrawingTool] = useState<DrawingTool | null>(null);
   const [toolbarOffset, setToolbarOffset] = useState({ x: 0, y: 0 });
   const toolbarDrag = useRef<{ pointerId: number; x: number; y: number; offsetX: number; offsetY: number } | null>(null);
+  useEffect(() => { setLineMenuOpen(false); }, [selectedId]);
   const { layout, update: updateLayout, message: layoutMessage, retryLoad } = useLayout();
   const resolution = layout?.resolution ?? '1D';
   const timeZone = layout?.time_zone ?? 'UTC';
@@ -136,7 +144,7 @@ export default function App() {
 
   if (!layout) return <main><div className="layout-loading" role="status">{layoutMessage}{layoutMessage !== 'Carregando layout…' && <button type="button" onClick={retryLoad}>Tentar novamente</button>}</div></main>;
 
-  return <main>
+  return <main onPointerDown={(event) => { const target = event.target; if (selectedId && target instanceof window.Element && !target.closest('.drawing-settings, .drawing-hit, .drawing-rect, .drawing-handle')) setSelectedId(null); }}>
     <header>
       <div className="identity"><strong>BTC Deribit</strong><span className="separator">·</span><button type="button" aria-label="Escolher fuso horário" onClick={() => timezoneDialog.current?.showModal()}>{timeZone === 'UTC' ? 'UTC' : 'Brasília'}</button></div>
       <div className="periods" aria-label="Período do gráfico">
@@ -159,12 +167,15 @@ export default function App() {
       </aside>
       {layout.drawings.find(item => item.id === selectedId) && (() => {
         const selected = layout.drawings.find(item => item.id === selectedId)!;
-        const change = (patch: Partial<Drawing>) => updateLayout(current => ({ drawings: current.drawings.map(item => item.id === selectedId ? { ...item, ...patch } : item) }));
-        return <div className="drawing-settings" role="toolbar" aria-label="Configurações do desenho" style={{ transform: `translate(calc(-50% + ${toolbarOffset.x}px), ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()}>
+        const change = (patch: Partial<Drawing>) => { setSelectedId(selected.id); updateLayout(current => ({ drawings: current.drawings.map(item => item.id === selected.id ? { ...item, ...patch } : item) })); };
+        return <div className="drawing-settings" role="toolbar" aria-label="Configurações do desenho" style={{ transform: `translate(calc(-50% + ${toolbarOffset.x}px), ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setLineMenuOpen(false); } }}>
           <span className="drawing-settings-drag" aria-label="Arrastar barra de configurações" title="Arrastar barra de configurações" onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); toolbarDrag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, offsetX: toolbarOffset.x, offsetY: toolbarOffset.y }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={event => { const drag = toolbarDrag.current; if (drag?.pointerId === event.pointerId) setToolbarOffset({ x: drag.offsetX + event.clientX - drag.x, y: drag.offsetY + event.clientY - drag.y }); }} onPointerUp={event => { if (toolbarDrag.current?.pointerId === event.pointerId) toolbarDrag.current = null; }} onPointerCancel={() => { toolbarDrag.current = null; }}><svg viewBox="0 0 8 16" aria-hidden="true"><circle cx="2" cy="3" r="1"/><circle cx="6" cy="3" r="1"/><circle cx="2" cy="8" r="1"/><circle cx="6" cy="8" r="1"/><circle cx="2" cy="13" r="1"/><circle cx="6" cy="13" r="1"/></svg></span>
           <label>Cor <input aria-label="Cor do desenho" type="color" value={selected.color} onChange={event => change({ color: event.target.value })} /></label>
           <label className="drawing-select" title={`Espessura: ${selected.line_width} px`}><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 3h16" strokeWidth="1"/><path d="M2 9h16" strokeWidth="2"/><path d="M2 15h16" strokeWidth="3"/></svg><select aria-label="Espessura da linha" value={selected.line_width} onChange={event => change({ line_width: Number(event.target.value) })}>{[1,2,3,4,5,6].map(width => <option key={width} value={width}>{width} px</option>)}</select></label>
-          <label className="drawing-select" title="Tipo de linha"><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 6h16"/><path d="M2 12h16" strokeDasharray="3 2"/></svg><select aria-label="Tipo de linha" value={selected.line_style} onChange={event => change({ line_style: event.target.value as Drawing['line_style'] })}><option value="solid">Contínua</option><option value="dashed">Tracejada</option><option value="dotted">Pontilhada</option><option value="long-dashed">Tracejado longo</option></select></label>
+          <div className="drawing-line-menu">
+            <button type="button" className="drawing-line-trigger" aria-label="Tipo de linha" aria-haspopup="menu" aria-expanded={lineMenuOpen} title="Tipo de linha" onClick={() => setLineMenuOpen(open => !open)}><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 6h16"/><path d="M2 12h16" strokeDasharray="3 2"/></svg></button>
+            {lineMenuOpen && <div className="drawing-line-options" role="menu" aria-label="Tipos de linha">{lineStyles.map(style => <button key={style.value} type="button" role="menuitemradio" aria-checked={selected.line_style === style.value} aria-label={style.label} title={style.label} onClick={() => { change({ line_style: style.value }); setLineMenuOpen(false); }}><svg viewBox="0 0 64 12" aria-hidden="true"><path d="M3 6h58" strokeDasharray={style.dash}/></svg></button>)}</div>}
+          </div>
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={() => { updateLayout(current => ({ drawings: current.drawings.filter(item => item.id !== selectedId) })); setSelectedId(null); }}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}

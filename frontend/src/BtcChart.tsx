@@ -212,7 +212,7 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     setMoving(movingRef.current);
   };
   const onUp = (event: React.PointerEvent<SVGSVGElement>) => {
-    if (gesture.current?.pointer === event.pointerId) { const item = movingRef.current; gesture.current = null; movingRef.current = null; setMoving(null); if (item) onDrawingsChange(current => current.map(d => d.id === item.id ? item : d)); }
+    if (gesture.current?.pointer === event.pointerId) { const item = movingRef.current; gesture.current = null; movingRef.current = null; setMoving(null); if (item) onDrawingsChange(current => current.map(d => d.id === item.id ? { ...d, first: item.first, second: item.second } : d)); }
     const created = createGesture.current;
     if (created?.pointer === event.pointerId) { createGesture.current = null; const anchor = toAnchor(event); const tool = toolRef.current; if (anchor && draft.current && tool && (tool === 'rectangle' || tool === 'fibonacci') && Math.hypot(event.clientX - created.x, event.clientY - created.y) > 4) commit(createDrawing(tool, draft.current, anchor)); }
   };

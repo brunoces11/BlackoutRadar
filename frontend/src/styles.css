@@ -55,3 +55,11 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .drawing-settings .drawing-select select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .drawing-select:focus-within { outline: 2px solid #7db5ff; outline-offset: 2px; }
 .drawing-settings button { display: grid; place-items: center; padding: 4px; }
+.drawing-line-menu { position: relative; }
+.drawing-settings .drawing-line-trigger { width: 30px; height: 26px; background: #263648; }
+.drawing-line-trigger svg, .drawing-line-options svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.drawing-line-trigger svg { width: 18px; height: 18px; }
+.drawing-line-options { position: absolute; top: calc(100% + 4px); left: 0; z-index: 1; padding: 3px; border: 1px solid #36475a; border-radius: 4px; background: #17212e; }
+.drawing-settings .drawing-line-options button { width: 76px; height: 25px; color: #dbe3ed; }
+.drawing-line-options button[aria-checked="true"] { background: #263648; }
+.drawing-line-options svg { width: 64px; height: 12px; }

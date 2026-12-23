@@ -8,6 +8,7 @@ import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Simulate } from 'react-dom/test-utils';
 
 test('interface carrega candles, troca período e solicita histórico anterior', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });
@@ -116,12 +117,13 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   const toolbar = window.document.querySelector('.drawing-settings');
   const dragHandle = window.document.querySelector('.drawing-settings-drag');
   assert.ok(window.document.querySelector('[aria-label="Excluir desenho"] svg'));
-  assert.equal(window.document.querySelectorAll('.drawing-select svg').length, 2);
+  assert.equal(window.document.querySelectorAll('.drawing-select svg, .drawing-line-trigger svg').length, 2);
   await act(async () => { pointer(dragHandle, 'pointerdown', 10, 10); pointer(dragHandle, 'pointermove', 60, 40); pointer(dragHandle, 'pointerup', 60, 40); });
   assert.match(toolbar.style.transform, /50px.*30px/);
   const widthSelect = window.document.querySelector('[aria-label="Espessura da linha"]');
   await act(async () => { widthSelect.value = '4'; widthSelect.dispatchEvent(new window.Event('change', { bubbles: true })); });
   assert.equal(widthSelect.value, '4');
+  assert.ok(window.document.querySelector('.drawing-settings'));
   await act(async () => { pointer(drawingLayer, 'pointermove', 10, 15); pointer(drawingLayer, 'pointerup', 10, 15); });
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
   assert.equal(persisted.drawings[0].first.price, 15);
@@ -130,11 +132,23 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
   assert.equal(persisted.drawings[0].first.price, 18);
   assert.equal(persisted.drawings[0].second.price, secondPrice);
-  const styleSelect = window.document.querySelector('[aria-label="Tipo de linha"]');
-  await act(async () => { styleSelect.value = 'dotted'; styleSelect.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  const styleButton = window.document.querySelector('[aria-label="Tipo de linha"]');
+  await act(async () => styleButton.click());
+  const options = window.document.querySelectorAll('[role="menuitemradio"]');
+  assert.equal(options.length, 4);
+  assert.ok([...options].every(option => option.textContent === '' && option.querySelector('svg path')));
+  await act(async () => window.document.querySelector('[aria-label="Linha pontilhada"]').click());
+  assert.ok(window.document.querySelector('.drawing-settings'));
+  const color = window.document.querySelector('[aria-label="Cor do desenho"]');
+  await act(async () => Simulate.change(color, { target: { value: '#ff0000' } }));
+  assert.ok(window.document.querySelector('.drawing-settings'));
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
   assert.equal(persisted.drawings[0].line_style, 'dotted');
+  assert.equal(persisted.drawings[0].line_width, 4);
+  assert.equal(persisted.drawings[0].color, '#ff0000');
   assert.equal(persisted.revision, 4);
+  await act(async () => pointer(window.document.querySelector('.chart-inner'), 'pointerdown', 100, 100));
+  assert.equal(window.document.querySelector('.drawing-settings'), null);
   await act(async () => buttons[0].click());
   await act(async () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })));
   assert.equal(buttons[0].getAttribute('aria-pressed'), 'false');
