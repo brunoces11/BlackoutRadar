@@ -24,6 +24,14 @@ test('agrega candles de minuto e recusa lacunas e dados inválidos', () => {
   assert.equal(mergeMinute(last, { ...minute, high: 1 }, '1D'), null);
 });
 
+test('agrupa minutos em intervalos de oito horas alinhados em UTC', () => {
+  const time = 1704067200;
+  const last = { time, open: 100, high: 110, low: 90, close: 105 };
+  const minute = { tick: (time + 60) * 1000, open: 105, high: 112, low: 101, close: 111 };
+  assert.deepEqual(mergeMinute(last, minute, '8H'), { ...last, high: 112, close: 111 });
+  assert.deepEqual(mergeMinute(last, { ...minute, tick: (time + 28800) * 1000 }, '8H'), { time: time + 28800, open: 105, high: 112, low: 101, close: 111 });
+});
+
 test('assina canal público, responde heartbeat e trata desconexão', () => {
   const instances = [];
   const sent = [];

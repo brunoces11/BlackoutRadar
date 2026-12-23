@@ -36,7 +36,7 @@ class Layout(BaseModel):
     schema_version: Literal[1, 2] = 2
     id: Literal['default'] = 'default'
     revision: int = Field(default=0, ge=0)
-    resolution: Literal['15M', '30M', '1H', '2H', '4H', '12H', '1D', '1W'] = '1D'
+    resolution: Literal['15M', '30M', '1H', '2H', '4H', '8H', '12H', '1D', '1W'] = '1D'
     time_zone: Literal['UTC', 'America/Sao_Paulo'] = 'UTC'
     drawings: list[Drawing] = Field(default_factory=list, max_length=10000)
 

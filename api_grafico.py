@@ -37,7 +37,7 @@ def health():
 
 
 @app.get('/api/live-candles')
-def live_candles(resolution: Literal['15M', '30M', '1H', '2H', '4H', '12H', '1D', '1W'] = '1D',
+def live_candles(resolution: Literal['15M', '30M', '1H', '2H', '4H', '8H', '12H', '1D', '1W'] = '1D',
                  limit: int = Query(2000, ge=1, le=2000), before: int | None = Query(None, ge=0),
                  version: str | None = None):
     try:
@@ -47,7 +47,7 @@ def live_candles(resolution: Literal['15M', '30M', '1H', '2H', '4H', '12H', '1D'
 
 
 @app.get('/api/candles')
-def candles(resolution: Literal['15M', '30M', '1H', '2H', '4H', '12H', '1D', '1W'] = '1D', limit: int = Query(2000, ge=1, le=2000),
+def candles(resolution: Literal['15M', '30M', '1H', '2H', '4H', '8H', '12H', '1D', '1W'] = '1D', limit: int = Query(2000, ge=1, le=2000),
             before: int | None = Query(None, ge=0), version: str | None = None):
     try:
         return store.pagina(resolution, limit, before, version)

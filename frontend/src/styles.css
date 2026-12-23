@@ -13,7 +13,11 @@ button { color: #96a3b2; background: transparent; border: 0; border-radius: 4px;
 button:hover { color: #f1f5f9; background: #192332; }
 button:focus-visible, .periods select:focus-visible, .connection:focus-visible { outline: 2px solid #7db5ff; outline-offset: 2px; }
 .chart-area { position: relative; min-height: 0; flex: 1; }
-.drawing-toolbar { position: absolute; inset: 0 auto 0 0; width: 32px; display: flex; flex-direction: column; align-items: center; gap: 3.2px; padding: 6.4px 2.4px; border-right: 1px solid #202a36; }
+.drawing-toolbar { position: absolute; inset: 0 auto 0 0; width: 32px; display: flex; flex-direction: column; align-items: center; gap: 3.2px; padding: 6.4px 2.4px; border-right: 1px solid #202a36; overflow-y: auto; }
+.period-list, .drawing-tools { display: flex; flex-direction: column; align-items: center; gap: 3.2px; flex-shrink: 0; }
+.drawing-toolbar .period-list button { height: 22px; padding: 0; font-size: 10px; }
+.toolbar-separator { width: 20px; height: 1px; flex: 0 0 1px; margin: 3px 0; background: #36475a; }
+.drawing-toolbar .timezone-trigger { flex-shrink: 0; margin-top: auto; }
 .drawing-toolbar button { display: grid; place-items: center; width: 25.6px; height: 25.6px; padding: 4.8px; color: #7e8b9b; cursor: pointer; }
 .drawing-toolbar button[aria-pressed="true"] { color: #7db5ff; background: #172b42; }
 .drawing-toolbar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }

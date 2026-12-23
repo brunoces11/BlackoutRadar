@@ -68,6 +68,18 @@ class GraficoTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'duplicata'):
             ler_serie(self.path, self.step, 8 * 3600000)
 
+    def test_agregacao_oito_horas(self):
+        self.step = 3600000
+        with self.path.open('w', encoding='utf-8', newline='') as stream:
+            writer = csv.DictWriter(stream, fieldnames=['timestamp_ms', 'candle_start_utc', 'candle_end_utc', 'candle_closed', 'open', 'high', 'low', 'close'])
+            writer.writeheader()
+            for i in range(16):
+                ts = self.base + i * self.step
+                iso = lambda value: datetime.fromtimestamp(value / 1000, timezone.utc).isoformat(timespec='milliseconds')
+                writer.writerow(dict(timestamp_ms=ts, candle_start_utc=iso(ts), candle_end_utc=iso(ts+self.step), candle_closed='true', open=100+i, high=102+i, low=99+i, close=101+i))
+        page = CandleStore({'1H': (self.path, self.step, 0)}).pagina('8H')
+        self.assertEqual(page['candles'], (dict(time=self.base//1000, open=100., high=109., low=99., close=108.), dict(time=self.base//1000+28800, open=108., high=117., low=107., close=116.)))
+
     def test_agregacao_semanal_requer_semana_completa(self):
         store = CandleStore({'1D': (self.path, self.step, 8 * 3600000)})
         with self.assertRaisesRegex(ValueError, 'insuficiente'):

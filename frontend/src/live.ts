@@ -3,7 +3,7 @@ import type { Resolution } from './api';
 
 export const BUCKETS: Record<Resolution, [number, number]> = {
   '15M': [900, 0], '30M': [1800, 0], '1H': [3600, 0], '2H': [7200, 0],
-  '4H': [14400, 0], '12H': [43200, 0], '1D': [86400, 28800], '1W': [604800, 374400],
+  '4H': [14400, 0], '8H': [28800, 0], '12H': [43200, 0], '1D': [86400, 28800], '1W': [604800, 374400],
 };
 type Candle = CandlestickData<UTCTimestamp>;
 export type Minute = { tick: number; open: number; high: number; low: number; close: number };

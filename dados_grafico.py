@@ -19,7 +19,7 @@ SOURCES = {
     '1D': (ROOT / 'btc_ohlc_deribit_puro.csv', DAY_MS, SESSION_MS),
     '1H': (ROOT / 'btc_ohlc_deribit_1h.csv', HOUR_MS, 0),
 }
-AGGREGATES = {'2H': ('1H', 2, 0), '4H': ('1H', 4, 0), '12H': ('1H', 12, 0),
+AGGREGATES = {'2H': ('1H', 2, 0), '4H': ('1H', 4, 0), '8H': ('1H', 8, 0), '12H': ('1H', 12, 0),
               '1W': ('1D', 7, 374400)}  # segunda-feira às 08:00 UTC
 SHORT = {'15M': (15, 900), '30M': (30, 1800)}
 

@@ -86,7 +86,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.ok(Number(window.getComputedStyle(drawingLayer).zIndex) > 2);
   assert.equal(window.getComputedStyle(drawingLayer).pointerEvents, 'none');
   assert.equal(window.getComputedStyle(drawingLayer.parentElement).isolation, 'isolate');
-  const buttons = [...window.document.querySelectorAll('.drawing-toolbar button')];
+  const buttons = [...window.document.querySelectorAll('.drawing-tools button')];
   assert.equal(buttons.length, 4);
   for (const [index, button] of buttons.entries()) {
     await act(async () => button.click());
@@ -167,8 +167,8 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   const timezoneButton = window.document.querySelector('button[aria-label="Escolher fuso horário"]');
   await act(async () => timezoneButton.click());
   assert.equal(window.document.querySelector('dialog').open, true);
-  await act(async () => [...window.document.querySelectorAll('dialog button')].find(button => button.textContent === 'Brasil · Brasília').click());
-  assert.equal(timezoneButton.textContent, 'Brasília');
+  await act(async () => [...window.document.querySelectorAll('dialog button')].find(button => button.textContent === 'Brasil · Brasília / Rio de Janeiro').click());
+  assert.match(timezoneButton.title, /Brasília/);
   assert.equal(window.document.querySelector('dialog').open, false);
   const exampleTime = Date.UTC(2025, 0, 1, 1) / 1000;
   assert.equal(chartOptions.at(-1).timeScale.tickMarkFormatter(exampleTime, 3), '22:00');
@@ -184,11 +184,12 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   const connection = window.document.querySelector('header .connection');
   assert.match(connection.textContent, /Ao vivo · Deribit/);
   assert.match(connection.title, /^Última atualização recebida: .* UTC$/);
-  const selector = window.document.querySelector('select[aria-label="Período do gráfico"]');
-  assert.deepEqual([...selector.options].map(option => option.value), ['15M', '30M', '1H', '2H', '4H', '12H', '1D', '1W']);
-  assert.deepEqual([...selector.options].map(option => option.textContent), ['15m', '30m', '1h', '2h', '4h', '12h', '1d', '1s']);
-  selector.value = '1H';
-  await act(async () => selector.dispatchEvent(new window.Event('change', { bubbles: true })));
+  const periods = [...window.document.querySelectorAll('.period-list button')];
+  assert.deepEqual(periods.map(button => button.textContent), ['15m', '30m', '1h', '2h', '4h', '8h', '12h', '1d', '1w']);
+  await act(async () => periods[5].click());
+  assert.equal(requests.at(-1).resolution, '8H');
+  assert.equal(periods[5].getAttribute('aria-pressed'), 'true');
+  await act(async () => periods[2].click());
   assert.equal(requests.at(-1).resolution, '1H');
   await act(async () => { flushLayout(); await new Promise(resolve => window.setTimeout(resolve, 0)); });
   assert.equal(persisted.resolution, '1H');
@@ -203,7 +204,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   const realTimeout = window.setTimeout;
   let reconnect;
   window.setTimeout = fn => { reconnect = fn; return 999; };
-  await act(async () => sockets[1].onclose());
+  await act(async () => sockets.at(-1).onclose());
   assert.match(window.document.body.textContent, /Desconectado/);
   assert.match(connection.title, /^Referência: .* UTC$/);
   assert.equal(typeof reconnect, 'function');
@@ -216,7 +217,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => root.unmount());
   const restoredRoot = createRoot(window.document.getElementById('root'));
   await act(async () => { restoredRoot.render(React.createElement(appModule.exports.default)); await new Promise(resolve => window.setTimeout(resolve, 30)); });
-  assert.equal(window.document.querySelector('select[aria-label="Período do gráfico"]').value, '1H');
+  assert.equal(window.document.querySelector('.period-list button[aria-pressed="true"]').textContent, '1h');
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 40)); });
   assert.equal(window.document.querySelectorAll('.drawing-layer > g').length, 4);
   await act(async () => pointer(window.document.querySelector('.drawing-hit'), 'pointerdown', 10, 10));

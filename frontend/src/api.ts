@@ -1,6 +1,6 @@
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
 
-export type Resolution = '15M' | '30M' | '1H' | '2H' | '4H' | '12H' | '1D' | '1W';
+export type Resolution = '15M' | '30M' | '1H' | '2H' | '4H' | '8H' | '12H' | '1D' | '1W';
 export type TimeZone = 'UTC' | 'America/Sao_Paulo';
 export type DrawingTool = 'trend' | 'horizontal' | 'rectangle' | 'fibonacci';
 export type Drawing = { id: string; tool: DrawingTool; first: { time: number; price: number }; second: { time: number; price: number }; color: string; opacity: number; line_width: number; line_style: 'solid' | 'dashed' | 'dotted' | 'long-dashed' };
