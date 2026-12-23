@@ -2,11 +2,12 @@
 import json
 import os
 import tempfile
+import uuid
 from pathlib import Path
 from threading import Lock
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 LAYOUT_DIR = Path(__file__).resolve().parent / 'dados_layouts'
 _lock = Lock()
@@ -23,16 +24,35 @@ class Drawing(BaseModel):
     tool: Literal['trend', 'horizontal', 'rectangle', 'fibonacci']
     first: Anchor
     second: Anchor
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()), min_length=1, max_length=80)
+    color: str = Field(default='#7db5ff', pattern=r'^#[0-9a-fA-F]{6}$')
+    line_width: int = Field(default=2, ge=1, le=6)
+    line_style: Literal['solid', 'dashed', 'dotted', 'long-dashed'] = 'solid'
 
 
 class Layout(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 2
     id: Literal['default'] = 'default'
     revision: int = Field(default=0, ge=0)
     resolution: Literal['15M', '30M', '1H', '2H', '4H', '12H', '1D', '1W'] = '1D'
     time_zone: Literal['UTC', 'America/Sao_Paulo'] = 'UTC'
     drawings: list[Drawing] = Field(default_factory=list, max_length=10000)
+
+    @model_validator(mode='before')
+    @classmethod
+    def migrate_drawings(cls, value):
+        if not isinstance(value, dict) or value.get('schema_version', 1) != 1:
+            return value
+        value = dict(value)
+        value['drawings'] = [dict(item, id=str(uuid.uuid5(uuid.NAMESPACE_URL, f'btc-graph:legacy:{index}'))) if isinstance(item, dict) and 'id' not in item else item for index, item in enumerate(value.get('drawings', []))]
+        return value
+
+    @model_validator(mode='after')
+    def unique_drawing_ids(self):
+        if len({drawing.id for drawing in self.drawings}) != len(self.drawings):
+            raise ValueError('IDs de desenhos duplicados')
+        return self
 
 
 class LayoutConflict(Exception):
@@ -79,6 +99,6 @@ def save_layout(layout: Layout) -> Layout:
         current = _read(path)
         if current.revision != layout.revision:
             raise LayoutConflict('O layout foi alterado em outra sessão.')
-        updated = layout.model_copy(update={'revision': current.revision + 1})
+        updated = layout.model_copy(update={'revision': current.revision + 1, 'schema_version': 2})
         _write(path, updated)
         return updated

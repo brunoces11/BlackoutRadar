@@ -37,3 +37,13 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .layout-loading { margin: auto; display: flex; gap: 12px; align-items: center; color: #aebac9; font-size: 13px; }
 .layout-loading button { padding: 8px 12px; border: 1px solid #36475a; }
 @media (max-width: 620px) { header { padding: 0 12px; gap: 10px; } .identity { gap: 6px; } .connection { overflow: hidden; text-overflow: ellipsis; } }
+
+.drawing-input { pointer-events: all; cursor: crosshair; }
+.drawing-hit { stroke: transparent; stroke-width: 14; stroke-dasharray: none; pointer-events: stroke; cursor: move; }
+.drawing-rect { pointer-events: all; cursor: move; }
+.drawing-handle { fill: #0c1016; stroke: #7db5ff; stroke-width: 2; pointer-events: all; cursor: grab; }
+.drawing-preview, .drawing-preview * { pointer-events: none; }
+.drawing-settings { position: absolute; z-index: 5; top: 5px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 40px); padding: 5px 8px; border: 1px solid #36475a; border-radius: 4px; background: #17212e; font-size: 11px; white-space: nowrap; }
+.drawing-settings label { display: flex; align-items: center; gap: 4px; }
+.drawing-settings select { color: #dbe3ed; background: #263648; border: 0; border-radius: 3px; font: inherit; }
+.drawing-settings input { width: 25px; height: 22px; padding: 0; border: 0; background: transparent; }

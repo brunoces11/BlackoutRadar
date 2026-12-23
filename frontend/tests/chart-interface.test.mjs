@@ -41,10 +41,8 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   const hourly = Math.floor(now / 3600) * 3600;
   let range = { from: 0, to: 10 };
   let listener;
-  let clickListener;
   globalThis.__chartTest = {
     onRange(fn) { listener = fn; },
-    onClick(fn) { clickListener = fn; },
     getRange() { return range; },
     setRange(value) { range = value; },
     setData(value) { batches.push(value); },
@@ -80,7 +78,9 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(window.document.querySelector('.identity strong').textContent, 'BTC Deribit');
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.56), '1.235');
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.12), '1.234');
+  window.SVGElement.prototype.setPointerCapture = function () {};
   const drawingLayer = window.document.querySelector('.drawing-layer');
+  const pointer = (element, type, x, y) => { const event = new window.MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y }); Object.defineProperty(event, 'pointerId', { value: 1 }); element.dispatchEvent(event); };
   assert.ok(Number(window.getComputedStyle(drawingLayer).zIndex) > 2);
   assert.equal(window.getComputedStyle(drawingLayer).pointerEvents, 'none');
   assert.equal(window.getComputedStyle(drawingLayer.parentElement).isolation, 'isolate');
@@ -90,10 +90,18 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     await act(async () => button.click());
     assert.equal(button.getAttribute('aria-pressed'), 'true');
     await act(async () => {
-      clickListener(index === 1 ? { point: { x: 30, y: 10 } } : { time: daily - 86400, point: { x: 10, y: 10 } });
-      if (index !== 1) clickListener({ time: daily, point: { x: 20, y: 20 } });
+      const input = window.document.querySelector('.drawing-input');
+      pointer(input, 'pointerdown', 10, 10);
+      pointer(drawingLayer, 'pointerup', 10, 10);
+      if (index !== 1) { pointer(drawingLayer, 'pointermove', 20, 20); }
       await new Promise(resolve => window.setTimeout(resolve, 30));
     });
+    if (index !== 1) {
+      assert.ok(window.document.querySelector('.drawing-preview'));
+      assert.ok(persisted.drawings.every(item => item.id !== 'preview'));
+      await act(async () => pointer(window.document.querySelector('.drawing-input'), 'pointerdown', 20, 20));
+    }
+    await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 40)); });
     assert.equal(button.getAttribute('aria-pressed'), 'false');
     assert.equal(window.document.querySelectorAll('.drawing-layer > g').length, index + 1);
   }
@@ -101,7 +109,22 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
   assert.equal(persisted.drawings.length, 4);
   assert.equal(persisted.drawings[1].first.time, daily + 2 * 86400);
-  assert.equal(persisted.revision, 1);
+  assert.ok(persisted.drawings.every(item => item.id && item.line_style === 'solid'));
+  await act(async () => pointer(window.document.querySelector('.drawing-hit'), 'pointerdown', 10, 10));
+  assert.ok(window.document.querySelector('.drawing-settings'));
+  await act(async () => { pointer(drawingLayer, 'pointermove', 10, 15); pointer(drawingLayer, 'pointerup', 10, 15); });
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
+  assert.equal(persisted.drawings[0].first.price, 15);
+  const secondPrice = persisted.drawings[0].second.price;
+  await act(async () => { pointer(window.document.querySelector('.drawing-handle'), 'pointerdown', 10, 15); pointer(drawingLayer, 'pointermove', 10, 18); pointer(drawingLayer, 'pointerup', 10, 18); });
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
+  assert.equal(persisted.drawings[0].first.price, 18);
+  assert.equal(persisted.drawings[0].second.price, secondPrice);
+  const styleSelect = window.document.querySelector('[aria-label="Tipo de linha"]');
+  await act(async () => { styleSelect.value = 'dotted'; styleSelect.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
+  assert.equal(persisted.drawings[0].line_style, 'dotted');
+  assert.equal(persisted.revision, 4);
   await act(async () => buttons[0].click());
   await act(async () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })));
   assert.equal(buttons[0].getAttribute('aria-pressed'), 'false');
@@ -134,7 +157,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => { flushLayout(); await new Promise(resolve => window.setTimeout(resolve, 0)); });
   assert.equal(persisted.resolution, '1H');
   assert.equal(persisted.drawings.length, 4);
-  assert.equal(persisted.revision, 2);
+  assert.equal(persisted.revision, 5);
   assert.equal(batches.at(-1).at(-1).time, hourly);
   range = { from: 10, to: 50 };
   await act(async () => listener());
@@ -160,6 +183,11 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(window.document.querySelector('select[aria-label="Período do gráfico"]').value, '1H');
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 40)); });
   assert.equal(window.document.querySelectorAll('.drawing-layer > g').length, 4);
+  await act(async () => pointer(window.document.querySelector('.drawing-hit'), 'pointerdown', 10, 10));
+  await act(async () => window.document.querySelector('[aria-label="Excluir desenho"]').click());
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
+  assert.equal(persisted.drawings.length, 3);
+  assert.equal(window.document.querySelector('.drawing-settings'), null);
   await act(async () => restoredRoot.unmount());
   dom.window.close();
   delete globalThis.__chartTest;

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
 import BtcChart from './BtcChart';
-import { candles, localCandles, DataChanged, type Page, type Resolution, type DrawingTool } from './api';
+import { candles, localCandles, DataChanged, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
 import { mergeMinute, subscribeCandles } from './live';
 import { useLayout } from './useLayout';
 
 const stamp = (timestamp: number, timeZone: string) => new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'medium' }).format(new Date(timestamp * 1000));
 
 export default function App() {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [drawingTool, setDrawingTool] = useState<DrawingTool | null>(null);
   const { layout, update: updateLayout, message: layoutMessage, retryLoad } = useLayout();
   const resolution = layout?.resolution ?? '1D';
@@ -149,12 +150,22 @@ export default function App() {
     </header>
     <section className="chart-area">
       <aside className="drawing-toolbar" aria-label="Ferramentas de desenho">
-        <button type="button" aria-label="Linha de tendência" title="Linha de tendência: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'trend'} onClick={() => setDrawingTool((current) => current === 'trend' ? null : 'trend')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 20 5"/><circle cx="4" cy="19" r="1.5"/><circle cx="20" cy="5" r="1.5"/></svg></button>
-        <button type="button" aria-label="Suporte e resistência" title="Linha horizontal: clique no preço desejado" aria-pressed={drawingTool === 'horizontal'} onClick={() => setDrawingTool((current) => current === 'horizontal' ? null : 'horizontal')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="1.5"/></svg></button>
-        <button type="button" aria-label="Retângulo com variação percentual" title="Retângulo: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'rectangle'} onClick={() => setDrawingTool((current) => current === 'rectangle' ? null : 'rectangle')}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="m9 15 6-6"/><circle cx="9" cy="9" r=".8"/><circle cx="15" cy="15" r=".8"/></svg></button>
-        <button type="button" aria-label="Retração de Fibonacci" title="Retração de Fibonacci: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'fibonacci'} onClick={() => setDrawingTool((current) => current === 'fibonacci' ? null : 'fibonacci')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M7 9h13M4 12h16M7 15h13M4 19h16"/></svg></button>
+        <button type="button" aria-label="Linha de tendência" title="Linha de tendência: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'trend'} onClick={() => { setSelectedId(null); setDrawingTool((current) => current === 'trend' ? null : 'trend'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 20 5"/><circle cx="4" cy="19" r="1.5"/><circle cx="20" cy="5" r="1.5"/></svg></button>
+        <button type="button" aria-label="Suporte e resistência" title="Linha horizontal: clique no preço desejado" aria-pressed={drawingTool === 'horizontal'} onClick={() => { setSelectedId(null); setDrawingTool((current) => current === 'horizontal' ? null : 'horizontal'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="1.5"/></svg></button>
+        <button type="button" aria-label="Retângulo com variação percentual" title="Retângulo: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'rectangle'} onClick={() => { setSelectedId(null); setDrawingTool((current) => current === 'rectangle' ? null : 'rectangle'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="m9 15 6-6"/><circle cx="9" cy="9" r=".8"/><circle cx="15" cy="15" r=".8"/></svg></button>
+        <button type="button" aria-label="Retração de Fibonacci" title="Retração de Fibonacci: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'fibonacci'} onClick={() => { setSelectedId(null); setDrawingTool((current) => current === 'fibonacci' ? null : 'fibonacci'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M7 9h13M4 12h16M7 15h13M4 19h16"/></svg></button>
       </aside>
-      <BtcChart data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={(drawings) => updateLayout({ drawings })} />
+      {layout.drawings.find(item => item.id === selectedId) && (() => {
+        const selected = layout.drawings.find(item => item.id === selectedId)!;
+        const change = (patch: Partial<Drawing>) => updateLayout(current => ({ drawings: current.drawings.map(item => item.id === selectedId ? { ...item, ...patch } : item) }));
+        return <div className="drawing-settings" role="toolbar" aria-label="Configurações do desenho" onPointerDown={event => event.stopPropagation()}>
+          <label>Cor <input aria-label="Cor do desenho" type="color" value={selected.color} onChange={event => change({ color: event.target.value })} /></label>
+          <label>Espessura <select aria-label="Espessura da linha" value={selected.line_width} onChange={event => change({ line_width: Number(event.target.value) })}>{[1,2,3,4,5,6].map(width => <option key={width} value={width}>{width} px</option>)}</select></label>
+          <label>Traço <select aria-label="Tipo de linha" value={selected.line_style} onChange={event => change({ line_style: event.target.value as Drawing['line_style'] })}><option value="solid">Contínua</option><option value="dashed">Tracejada</option><option value="dotted">Pontilhada</option><option value="long-dashed">Tracejado longo</option></select></label>
+          <button type="button" aria-label="Excluir desenho" onClick={() => { updateLayout(current => ({ drawings: current.drawings.filter(item => item.id !== selectedId) })); setSelectedId(null); }}>Excluir</button>
+        </div>;
+      })()}
+      <BtcChart selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={(change) => updateLayout(current => ({ drawings: change(current.drawings) }))} />
       {(loading || error) && <div className="overlay" role="status">{loading ? 'Carregando histórico…' : <><span>{error}</span><button onClick={() => setRetry((value) => value + 1)}>Tentar novamente</button></>}</div>}
     </section>
     <dialog ref={timezoneDialog} className="timezone-dialog" aria-labelledby="timezone-title">

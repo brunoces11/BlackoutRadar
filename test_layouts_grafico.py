@@ -27,6 +27,26 @@ class LayoutTests(unittest.TestCase):
             layouts.save_layout(original)
         self.assertEqual(layouts.load_layout(), saved)
 
+    def test_legacy_drawings_get_stable_ids_without_rewriting(self):
+        path = self.path / 'default.json'
+        drawing = {'tool': 'trend', 'first': {'time': 1, 'price': 10}, 'second': {'time': 2, 'price': 20}}
+        raw = json.dumps({'schema_version': 1, 'drawings': [drawing, drawing]})
+        path.write_text(raw, encoding='utf-8')
+        first, second = layouts.load_layout(), layouts.load_layout()
+        self.assertEqual(first, second)
+        self.assertNotEqual(first.drawings[0].id, first.drawings[1].id)
+        self.assertEqual(path.read_text(encoding='utf-8'), raw)
+        saved = layouts.save_layout(first)
+        self.assertEqual(saved.schema_version, 2)
+        self.assertEqual(layouts.load_layout(), saved)
+
+    def test_rejects_duplicate_ids_and_invalid_style(self):
+        drawing = {'id': 'same', 'tool': 'horizontal', 'first': {'time': 1, 'price': 10}, 'second': {'time': 1, 'price': 10}}
+        with self.assertRaises(ValueError):
+            layouts.Layout.model_validate({'schema_version': 2, 'drawings': [drawing, drawing]})
+        with self.assertRaises(ValueError):
+            layouts.Drawing.model_validate({**drawing, 'line_width': 9})
+
     def test_failed_replacement_preserves_original(self):
         original = layouts.load_layout()
         with patch.object(layouts.os, 'replace', side_effect=OSError('erro de disco')):

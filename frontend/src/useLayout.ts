@@ -25,8 +25,9 @@ export function useLayout() {
     return () => controller.abort();
   }, [attempt]);
 
-  const update = useCallback((changes: Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings'>>) => {
+  const update = useCallback((input: Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings'>> | ((layout: Layout) => Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings'>>)) => {
     if (!current.current) return;
+    const changes = typeof input === 'function' ? input(current.current) : input;
     current.current = { ...current.current, ...changes };
     changed.current += 1;
     if (changes.drawings) {

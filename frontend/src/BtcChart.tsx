@@ -5,29 +5,33 @@ import type { Drawing, DrawingTool } from './api';
 const priceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
 
 type Anchor = { time: number; price: number };
-type Projection = { tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
-type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (drawings: Drawing[]) => void };
+type Projection = { id: string; tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
+type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void };
 
-export default function BtcChart({ data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange }: Props) {
+export default function BtcChart({ data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, onSelect }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const toolRef = useRef(drawingTool);
   const completeRef = useRef(onDrawingComplete);
   const draft = useRef<Anchor | null>(null);
+  const [preview, setPreview] = useState<Drawing | null>(null);
+  const [moving, setMoving] = useState<Drawing | null>(null);
+  const movingRef = useRef<Drawing | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const gesture = useRef<{ pointer: number; startX: number; startY: number; original: Drawing; handle: string } | null>(null);
+  const createGesture = useRef<{ pointer: number; x: number; y: number } | null>(null);
   const drawingsRef = useRef(drawings);
-  const onDrawingsChangeRef = useRef(onDrawingsChange);
   const dataForDrawings = useRef(data);
   const [projected, setProjected] = useState<Projection[]>([]);
   toolRef.current = drawingTool;
   drawingsRef.current = drawings;
-  onDrawingsChangeRef.current = onDrawingsChange;
   completeRef.current = onDrawingComplete;
   dataForDrawings.current = data;
-  useEffect(() => { draft.current = null; }, [drawingTool]);
+  useEffect(() => { draft.current = null; setPreview(null); createGesture.current = null; }, [drawingTool]);
   useEffect(() => {
-    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape' && toolRef.current) { draft.current = null; completeRef.current(); } };
+    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') { draft.current = null; setPreview(null); movingRef.current = null; setMoving(null); gesture.current = null; createGesture.current = null; if (toolRef.current) completeRef.current(); else onSelect(null); } };
     window.addEventListener('keydown', cancel);
     return () => window.removeEventListener('keydown', cancel);
-  }, []);
+  }, [onSelect]);
   const chartRef = useRef<ReturnType<typeof createChart> | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const onOlderRef = useRef(onOlder);
@@ -68,32 +72,6 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
       if (range && range.from < 250) onOlderRef.current();
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
-    const onClick: Parameters<typeof chart.subscribeClick>[0] = (event) => {
-      const tool = toolRef.current;
-      if (!tool || !event.point) return;
-      const { width, height } = chart.paneSize();
-      if (event.point.x < 0 || event.point.x >= width || event.point.y < 0 || event.point.y >= height) return;
-      const candles = dataForDrawings.current;
-      let time: number | null = typeof event.time === 'number' ? event.time : null;
-      if (time === null && candles.length >= 2) {
-        const logical = chart.timeScale().coordinateToLogical(event.point.x);
-        if (logical !== null) {
-          const index = Math.round(logical);
-          const left = Math.max(0, Math.min(index, candles.length - 2));
-          time = candles[left].time + (index - left) * (candles[left + 1].time - candles[left].time);
-        }
-      }
-      const price = series.coordinateToPrice(event.point.y);
-      if (time === null || price === null || !Number.isFinite(price) || price <= 0) return;
-      const anchor = { time, price };
-      if (tool !== 'horizontal' && !draft.current) { draft.current = anchor; return; }
-      const next = [...drawingsRef.current, { tool, first: draft.current ?? anchor, second: anchor }];
-      drawingsRef.current = next;
-      onDrawingsChangeRef.current(next);
-      draft.current = null;
-      completeRef.current();
-    };
-    chart.subscribeClick(onClick);
     let frame: number;
     let previousProjection = '';
     const project = () => {
@@ -107,13 +85,13 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
         return chart.timeScale().logicalToCoordinate(logical as import('lightweight-charts').Logical);
       };
       const next: Projection[] = [];
-      if (drawingsRef.current.length && candles.length > 1) {
+      if (candles.length > 1) {
         const { width, height } = chart.paneSize();
         for (const item of drawingsRef.current) {
           const x1 = timeCoordinate(item.first.time), x2 = timeCoordinate(item.second.time);
           const y1 = series.priceToCoordinate(item.first.price), y2 = series.priceToCoordinate(item.second.price);
           if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
-          next.push({ tool: item.tool, x1, y1, x2, y2, width, height, change: item.first.price ? (item.second.price / item.first.price - 1) * 100 : null });
+          next.push({ id: item.id, tool: item.tool, x1, y1, x2, y2, width, height, change: item.first.price ? (item.second.price / item.first.price - 1) * 100 : null });
         }
       }
       const serialized = JSON.stringify(next);
@@ -127,7 +105,6 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
       window.removeEventListener('blur', onBlur);
       element.removeEventListener('pointermove', onPointerMove);
       window.cancelAnimationFrame(frame);
-      chart.unsubscribeClick(onClick);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
       chart.remove();
       chartRef.current = null;
@@ -170,16 +147,101 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     }
   }, [data, resolution]);
 
+  const toAnchor = (event: React.PointerEvent<SVGSVGElement>): Anchor | null => {
+    const chart = chartRef.current, series = seriesRef.current, svg = svgRef.current;
+    if (!chart || !series || !svg) return null;
+    const bounds = svg.getBoundingClientRect(), pane = chart.paneSize();
+    const x = Math.max(0, Math.min(pane.width - 0.001, event.clientX - bounds.left));
+    const y = Math.max(0, Math.min(pane.height - 0.001, event.clientY - bounds.top));
+    const logical = chart.timeScale().coordinateToLogical(x), price = series.coordinateToPrice(y), candles = dataForDrawings.current;
+    if (logical === null || price === null || price <= 0 || candles.length < 2) return null;
+    const left = Math.max(0, Math.min(Math.floor(logical), candles.length - 2));
+    const time = Math.round(candles[left].time + (logical - left) * (candles[left + 1].time - candles[left].time));
+    return Number.isFinite(time) && Number.isFinite(price) ? { time, price } : null;
+  };
+  const createDrawing = (tool: DrawingTool, first: Anchor, second: Anchor): Drawing => ({ id: crypto.randomUUID(), tool, first, second, color: '#7db5ff', line_width: 2, line_style: 'solid' });
+  const commit = (item: Drawing) => { onDrawingsChange(current => [...current, item]); draft.current = null; setPreview(null); completeRef.current(); };
+  const updatePreview = (event: React.PointerEvent<SVGSVGElement>) => {
+    const anchor = toAnchor(event), tool = toolRef.current;
+    if (tool && anchor && (draft.current || tool === 'horizontal')) setPreview({ id: 'preview', tool, first: draft.current ?? anchor, second: anchor, color: '#7db5ff', line_width: 2, line_style: 'solid' });
+  };
+  const startCreate = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (event.button !== 0 || !toolRef.current) return;
+    const anchor = toAnchor(event); if (!anchor) return;
+    event.stopPropagation(); event.preventDefault(); onSelect(null);
+    if (toolRef.current === 'horizontal') { commit(createDrawing('horizontal', anchor, anchor)); return; }
+    if (draft.current) { commit(createDrawing(toolRef.current, draft.current, anchor)); return; }
+    draft.current = anchor; createGesture.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
+    event.currentTarget.setPointerCapture(event.pointerId); updatePreview(event);
+  };
+  const startMove = (event: React.PointerEvent<SVGElement>, item: Drawing, handle: string) => {
+    if (event.button !== 0) return;
+    event.stopPropagation(); event.preventDefault();
+    if (toolRef.current) completeRef.current();
+    draft.current = null; setPreview(null); onSelect(item.id);
+    gesture.current = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY, original: item, handle };
+    svgRef.current?.setPointerCapture(event.pointerId);
+  };
+  const onMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    const active = gesture.current;
+    if (!active) { updatePreview(event); return; }
+    if (event.pointerId !== active.pointer) return;
+    const chart = chartRef.current, series = seriesRef.current; if (!chart || !series) return;
+    const candles = dataForDrawings.current; if (candles.length < 2) return;
+    const scale = chart.timeScale();
+    const shift = (anchor: Anchor, dx: number, dy: number): Anchor | null => {
+      let low = 0, high = candles.length - 1;
+      while (low < high) { const mid = Math.floor((low + high) / 2); if (candles[mid].time < anchor.time) low = mid + 1; else high = mid; }
+      const right = Math.max(1, low), left = right - 1;
+      const logical = left + (anchor.time - candles[left].time) / (candles[right].time - candles[left].time);
+      const x = scale.logicalToCoordinate(logical as import('lightweight-charts').Logical), y = series.priceToCoordinate(anchor.price);
+      if (x === null || y === null) return null;
+      const nextLogical = scale.coordinateToLogical(x + dx), price = series.coordinateToPrice(y + dy);
+      if (nextLogical === null || price === null || price <= 0) return null;
+      const index = Math.max(0, Math.min(Math.floor(nextLogical), candles.length - 2));
+      const time = Math.round(candles[index].time + (nextLogical - index) * (candles[index + 1].time - candles[index].time));
+      return Number.isFinite(time) && Number.isFinite(price) ? { time, price } : null;
+    };
+    const dx = event.clientX - active.startX, dy = event.clientY - active.startY, original = active.original;
+    let first = original.first, second = original.second;
+    if (active.handle === 'body') { first = shift(first, original.tool === 'horizontal' ? 0 : dx, dy) ?? first; second = shift(second, original.tool === 'horizontal' ? 0 : dx, dy) ?? second; }
+    else if (active.handle === 'first') first = shift(first, dx, dy) ?? first;
+    else if (active.handle === 'second') second = shift(second, dx, dy) ?? second;
+    else { const a = shift(first, dx, dy), b = shift(second, dx, dy); if (a && b) { if (active.handle === 'top-right') { first = { ...first, price: a.price }; second = { ...second, time: b.time }; } else { first = { ...first, time: a.time }; second = { ...second, price: b.price }; } } }
+    movingRef.current = { ...original, first, second };
+    setMoving(movingRef.current);
+  };
+  const onUp = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (gesture.current?.pointer === event.pointerId) { const item = movingRef.current; gesture.current = null; movingRef.current = null; setMoving(null); if (item) onDrawingsChange(current => current.map(d => d.id === item.id ? item : d)); }
+    const created = createGesture.current;
+    if (created?.pointer === event.pointerId) { createGesture.current = null; const anchor = toAnchor(event); const tool = toolRef.current; if (anchor && draft.current && tool && (tool === 'rectangle' || tool === 'fibonacci') && Math.hypot(event.clientX - created.x, event.clientY - created.y) > 4) commit(createDrawing(tool, draft.current, anchor)); }
+  };
+  const projections = [...projected];
+  const temporary = moving ?? preview;
+  if (temporary && chartRef.current && seriesRef.current && data.length > 1) {
+    const scale = chartRef.current.timeScale();
+    const x = (time: number) => { let low = 0, high = data.length - 1; while (low < high) { const mid = Math.floor((low + high) / 2); if (data[mid].time < time) low = mid + 1; else high = mid; } const right = Math.max(1, low), left = right - 1; return scale.logicalToCoordinate((left + (time - data[left].time) / (data[right].time - data[left].time)) as import('lightweight-charts').Logical); };
+    const x1 = x(temporary.first.time), x2 = x(temporary.second.time), y1 = seriesRef.current.priceToCoordinate(temporary.first.price), y2 = seriesRef.current.priceToCoordinate(temporary.second.price);
+    if (x1 !== null && x2 !== null && y1 !== null && y2 !== null) { const pane = chartRef.current.paneSize(); const p = { id: temporary.id, tool: temporary.tool, x1, y1, x2, y2, width: pane.width, height: pane.height, change: (temporary.second.price / temporary.first.price - 1) * 100 }; const index = projections.findIndex(item => item.id === temporary.id); if (index < 0) projections.push(p); else projections[index] = p; }
+  }
+  const pane = chartRef.current?.paneSize();
   return <div className="chart" aria-label="Gráfico de candles BTC perpetual">
-    <div className={`chart-inner${drawingTool ? ' drawing-active' : ''}`} ref={container} />
-    <svg className="drawing-layer" aria-hidden="true">
-      {projected.map((item, index) => <g key={index} stroke="#7db5ff" strokeWidth="1.5" clipPath={`url(#drawing-clip-${index})`}>
-        <clipPath id={`drawing-clip-${index}`}><rect x="0" y="0" width={item.width} height={item.height} /></clipPath>
-        {item.tool === 'trend' && <line x1={item.x1} y1={item.y1} x2={item.x2} y2={item.y2} />}
-        {item.tool === 'horizontal' && <line x1={0} y1={item.y1} x2={item.width} y2={item.y1} />}
-        {item.tool === 'rectangle' && <><rect x={Math.min(item.x1, item.x2)} y={Math.min(item.y1, item.y2)} width={Math.abs(item.x2 - item.x1)} height={Math.abs(item.y2 - item.y1)} fill="#7db5ff" fillOpacity="0.12" /><text x={Math.min(item.x1, item.x2) + 4} y={Math.min(item.y1, item.y2) + 14} stroke="none">{item.change === null ? '—' : `${item.change >= 0 ? '+' : ''}${item.change.toFixed(2)}%`}</text></>}
-        {item.tool === 'fibonacci' && [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1].map(level => { const y = item.y1 + (item.y2 - item.y1) * level; return <g key={level}><line x1={Math.min(item.x1, item.x2)} y1={y} x2={Math.max(item.x1, item.x2)} y2={y} /><text x={Math.min(item.x1, item.x2) + 3} y={y - 3} stroke="none">{(level * 100).toFixed(1)}%</text></g>; })}
-      </g>)}
+    <div className={`chart-inner${drawingTool ? ' drawing-active' : ''}`} ref={container} onPointerDown={() => { if (!drawingTool) onSelect(null); }} />
+    <svg ref={svgRef} className="drawing-layer" onPointerDown={startCreate} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { gesture.current = null; createGesture.current = null; movingRef.current = null; setMoving(null); }}>
+      {drawingTool && pane && <rect className="drawing-input" x="0" y="0" width={pane.width} height={pane.height} fill="transparent" />}
+      {projections.map((item) => { const drawing = moving?.id === item.id ? moving : item.id === 'preview' ? preview : drawings.find(d => d.id === item.id); if (!drawing) return null;
+        const dash = drawing.line_style === 'dashed' ? '6 4' : drawing.line_style === 'dotted' ? '2 3' : drawing.line_style === 'long-dashed' ? '12 5' : undefined;
+        const selected = selectedId === item.id, hit = (handle = 'body') => (event: React.PointerEvent<SVGElement>) => startMove(event, drawing, handle);
+        const line = (x1: number, y1: number, x2: number, y2: number, key: string) => <g key={key}><line x1={x1} y1={y1} x2={x2} y2={y2} /><line className="drawing-hit" x1={x1} y1={y1} x2={x2} y2={y2} onPointerDown={hit()} /></g>;
+        return <g key={item.id} className={item.id === 'preview' ? 'drawing-preview' : undefined} stroke={drawing.color} strokeWidth={drawing.line_width} strokeDasharray={dash} clipPath={`url(#drawing-clip-${item.id})`} opacity={item.id === 'preview' ? 0.7 : 1}>
+          <clipPath id={`drawing-clip-${item.id}`}><rect x="0" y="0" width={item.width} height={item.height} /></clipPath>
+          {item.tool === 'trend' && line(item.x1, item.y1, item.x2, item.y2, 'trend')}
+          {item.tool === 'horizontal' && line(0, item.y1, item.width, item.y1, 'horizontal')}
+          {item.tool === 'rectangle' && <><rect className="drawing-rect" x={Math.min(item.x1, item.x2)} y={Math.min(item.y1, item.y2)} width={Math.abs(item.x2 - item.x1)} height={Math.abs(item.y2 - item.y1)} fill={drawing.color} fillOpacity="0.12" onPointerDown={hit()} /><text x={Math.min(item.x1, item.x2) + 4} y={Math.min(item.y1, item.y2) + 14} stroke="none">{item.change === null ? '—' : `${item.change >= 0 ? '+' : ''}${item.change.toFixed(2)}%`}</text></>}
+          {item.tool === 'fibonacci' && [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1].map(level => { const y = item.y1 + (item.y2 - item.y1) * level; return <g key={level}>{line(Math.min(item.x1, item.x2), y, Math.max(item.x1, item.x2), y, String(level))}<text x={Math.min(item.x1, item.x2) + 3} y={y - 3} stroke="none">{(level * 100).toFixed(1)}%</text></g>; })}
+          {selected && item.tool !== 'horizontal' && [[item.x1,item.y1,'first'],[item.x2,item.y2,'second'], ...(item.tool === 'rectangle' ? [[item.x2,item.y1,'top-right'],[item.x1,item.y2,'bottom-left']] : [])].map(([x,y,handle]) => <circle key={String(handle)} className="drawing-handle" cx={Number(x)} cy={Number(y)} r="5" strokeDasharray="none" onPointerDown={hit(String(handle))} />)}
+        </g>;
+      })}
     </svg>
   </div>;
 }
