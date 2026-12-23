@@ -14,9 +14,19 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   globalThis.window = window;
   globalThis.document = window.document;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const sockets = [];
+  globalThis.WebSocket = class {
+    constructor() { sockets.push(this); }
+    send() {}
+    close() { this.onclose?.(); }
+  };
   Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
   const requests = [];
   const batches = [];
+  const updates = [];
+  const now = Math.floor(Date.now() / 1000);
+  const daily = Math.floor((now - 28800) / 86400) * 86400 + 28800;
+  const hourly = Math.floor(now / 3600) * 3600;
   let range = { from: 0, to: 10 };
   let listener;
   globalThis.__chartTest = {
@@ -30,10 +40,12 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     const resolution = params.get('resolution');
     const before = params.get('before');
     requests.push({ resolution, before });
-    const time = before ? 50 : resolution === '1D' ? 100 : 200;
-    return { ok: true, json: async () => ({ resolution, candles: [{ time, open: 10, high: 12, low: 9, close: 11 }], version: resolution, source: 'Deribit BTC-PERPETUAL', first_time: 50, last_closed_end: time + 1, incomplete_excluded: true, next_before: before ? null : time }) };
+    const step = resolution === '1D' ? 86400 : 3600;
+    const time = before ? Number(before) - step : resolution === '1D' ? daily : hourly;
+    return { ok: true, json: async () => ({ resolution, candles: [{ time: time - step, open: 10, high: 12, low: 9, close: 11 }, { time, open: 10, high: 12, low: 9, close: 11 }], version: `deribit:${resolution}:${now}`, source: 'Deribit BTC-PERPETUAL', as_of: now, first_time: time - step, last_closed_end: now, incomplete_excluded: false, next_before: before ? null : time - step }) };
   };
-  const chartModule = `export const ColorType = {Solid:'solid'}; export const CandlestickSeries = {}; export function createChart() { return {addSeries(){return {setData:globalThis.__chartTest.setData}}, timeScale(){return {subscribeVisibleLogicalRangeChange:globalThis.__chartTest.onRange,unsubscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange:globalThis.__chartTest.getRange,setVisibleLogicalRange:globalThis.__chartTest.setRange}},remove(){}} }`;
+  globalThis.__chartTest.update = value => updates.push(value);
+  const chartModule = `export const ColorType = {Solid:'solid'}; export const CandlestickSeries = {}; export function createChart() { return {addSeries(){return {setData:globalThis.__chartTest.setData,update:globalThis.__chartTest.update}}, timeScale(){return {subscribeVisibleLogicalRangeChange:globalThis.__chartTest.onRange,unsubscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange:globalThis.__chartTest.getRange,setVisibleLogicalRange:globalThis.__chartTest.setRange}},remove(){}} }`;
   const bundle = await build({ entryPoints: ['src/App.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['react'], plugins: [{ name: 'chart-mock', setup(builder) { builder.onResolve({ filter: /^lightweight-charts$/ }, () => ({ path: 'chart', namespace: 'mock' })); builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: chartModule, loader: 'js' })); } }] });
   const require = createRequire(import.meta.url);
   const Module = require('node:module');
@@ -44,19 +56,35 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   const root = createRoot(window.document.getElementById('root'));
   await act(async () => root.render(React.createElement(appModule.exports.default)));
   assert.equal(requests[0].resolution, '1D');
-  assert.equal(batches.at(-1)[0].time, 100);
+  assert.equal(batches.at(-1).at(-1).time, daily);
   assert.match(window.document.body.textContent, /BTC-PERPETUAL/);
+  await act(async () => sockets[0].onopen());
+  await act(async () => sockets[0].onmessage({ data: JSON.stringify({ method: 'subscription', params: { channel: 'chart.trades.BTC-PERPETUAL.1', data: { tick: Math.floor(now / 60) * 60000, open: 11, high: 14, low: 10, close: 13 } } }) }));
+  assert.equal(updates.at(-1).close, 13);
+  assert.match(window.document.body.textContent, /Ao vivo/);
   const selector = window.document.querySelector('select[aria-label="Período do gráfico"]');
   assert.deepEqual([...selector.options].map(option => option.value), ['15M', '30M', '1H', '2H', '4H', '12H', '1D', '1W']);
   selector.value = '1H';
   await act(async () => selector.dispatchEvent(new window.Event('change', { bubbles: true })));
   assert.equal(requests.at(-1).resolution, '1H');
-  assert.equal(batches.at(-1)[0].time, 200);
+  assert.equal(batches.at(-1).at(-1).time, hourly);
   range = { from: 10, to: 50 };
   await act(async () => listener());
-  assert.deepEqual(requests.at(-1), { resolution: '1H', before: '200' });
-  assert.deepEqual(batches.at(-1).map(item => item.time), [50, 200]);
-  assert.deepEqual(range, { from: 11, to: 51 });
+  assert.deepEqual(requests.at(-1), { resolution: '1H', before: String(hourly - 3600) });
+  assert.deepEqual(batches.at(-1).map(item => item.time), [hourly - 10800, hourly - 7200, hourly - 3600, hourly]);
+  assert.deepEqual(range, { from: 12, to: 52 });
+  const realTimeout = window.setTimeout;
+  let reconnect;
+  window.setTimeout = fn => { reconnect = fn; return 999; };
+  await act(async () => sockets[1].onclose());
+  assert.match(window.document.body.textContent, /Desconectado/);
+  assert.equal(typeof reconnect, 'function');
+  const previousRequests = requests.length;
+  await act(async () => { reconnect(); await Promise.resolve(); });
+  assert.equal(requests.length, previousRequests + 1);
+  assert.deepEqual(requests.at(-1), { resolution: '1H', before: null });
+  assert.match(window.document.body.textContent, /Conectando/);
+  window.setTimeout = realTimeout;
   await act(async () => root.unmount());
   dom.window.close();
   delete globalThis.__chartTest;

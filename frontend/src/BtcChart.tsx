@@ -1,14 +1,14 @@
 import { useEffect, useRef } from 'react';
-import { CandlestickSeries, ColorType, createChart, type CandlestickData, type Time, type UTCTimestamp } from 'lightweight-charts';
+import { CandlestickSeries, ColorType, createChart, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
 
 type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; onOlder: () => void };
 
 export default function BtcChart({ data, resolution, onOlder }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const chartRef = useRef<ReturnType<typeof createChart> | null>(null);
-  const seriesRef = useRef<ReturnType<ReturnType<typeof createChart>['addSeries']> | null>(null);
+  const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const onOlderRef = useRef(onOlder);
-  const previous = useRef({ resolution: '', first: 0, length: 0 });
+  const previous = useRef<{ resolution: string; first: number; length: number; firstItem?: CandlestickData<UTCTimestamp>; lastItem?: CandlestickData<UTCTimestamp>; penultimateItem?: CandlestickData<UTCTimestamp> }>({ resolution: '', first: 0, length: 0 });
   onOlderRef.current = onOlder;
 
   useEffect(() => {
@@ -49,8 +49,14 @@ export default function BtcChart({ data, resolution, onOlder }: Props) {
     const old = previous.current;
     const range = chart.timeScale().getVisibleLogicalRange();
     const isPrepend = old.resolution === resolution && data[0].time !== old.first && data.length > old.length;
-    previous.current = { resolution, first: data[0].time, length: data.length };
-    series.setData(data);
+    const last = data[data.length - 1];
+    const incremental = old.resolution === resolution && old.length > 1 && data[0] === old.firstItem && (
+      (data.length === old.length && data[data.length - 2] === old.penultimateItem && last.time === old.lastItem?.time) ||
+      (data.length === old.length + 1 && !!old.lastItem && data[data.length - 2] === old.lastItem && last.time > old.lastItem.time)
+    );
+    previous.current = { resolution, first: data[0].time, length: data.length, firstItem: data[0], lastItem: last, penultimateItem: data[data.length - 2] };
+    if (incremental) series.update(last);
+    else series.setData(data);
     if (isPrepend && range) {
       const added = data.length - old.length;
       chart.timeScale().setVisibleLogicalRange({ from: range.from + added, to: range.to + added });

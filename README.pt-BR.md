@@ -8,9 +8,9 @@ Este repositório contém a automação em Python para coleta de dados de mercad
 
 ## Gráfico local BTC
 
-A interface React apresenta candles fechados de BTC-PERPETUAL da Deribit em intervalos de 15 minutos a uma semana. Os períodos de 15 e 30 minutos consultam a Deribit sob demanda até o último fechamento horário local; os demais usam os CSVs locais, com agregação quando necessário. Os CSVs não são atualizados automaticamente. O Streamlit continua independente.
+A interface React consulta o histórico público de BTC-PERPETUAL da Deribit e recebe atualizações de candles por WebSocket, em intervalos de 15 minutos a uma semana. O indicador no rodapé mostra o estado da conexão e o horário da última atualização recebida. Após desconexão, o histórico recente é consultado novamente antes da retomada; se indisponível, o gráfico pode mostrar o histórico local com aviso de desconexão. Os CSVs não são alterados automaticamente. O Streamlit continua independente.
 
-O período 1H depende de `btc_ohlc_deribit_1h.csv` na raiz do projeto; caso o arquivo não esteja disponível no ambiente, a interface informa que os dados estão indisponíveis.
+O histórico local alternativo em 1H e seus derivados depende de `btc_ohlc_deribit_1h.csv` na raiz do projeto.
 
 No PowerShell, com Node.js instalado, prepare o ambiente virtual e as dependências a partir da raiz do projeto:
 

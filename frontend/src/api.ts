@@ -6,8 +6,9 @@ export interface Page {
   version: string;
   resolution: Resolution;
   source: string;
-  first_time: number;
+  first_time: number | null;
   last_closed_end: number;
+  as_of?: number;
   incomplete_excluded: boolean;
   next_before: number | null;
 }
@@ -17,11 +18,19 @@ export async function candles(resolution: Resolution, signal: AbortSignal, befor
   const params = new URLSearchParams({ resolution, limit: '2000' });
   if (before !== undefined) params.set('before', String(before));
   if (version !== undefined) params.set('version', version);
-  const response = await fetch(`/api/candles?${params}`, { signal });
+  const endpoint = version && !version.startsWith('deribit:') ? 'candles' : 'live-candles';
+  const response = await fetch(`/api/${endpoint}?${params}`, { signal });
   if (response.status === 409) throw new DataChanged('Histórico atualizado. Recarregue o gráfico.');
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(typeof body?.detail === 'string' ? body.detail : 'Não foi possível carregar os dados.');
   }
+  return response.json() as Promise<Page>;
+}
+
+export async function localCandles(resolution: Resolution, signal: AbortSignal): Promise<Page> {
+  const params = new URLSearchParams({ resolution, limit: '2000' });
+  const response = await fetch(`/api/candles?${params}`, { signal });
+  if (!response.ok) throw new Error('Histórico local indisponível.');
   return response.json() as Promise<Page>;
 }

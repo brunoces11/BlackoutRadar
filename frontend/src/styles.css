@@ -16,4 +16,7 @@ button:focus-visible, .periods select:focus-visible { outline: 2px solid #7db5ff
 .overlay { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; gap: 12px; background: #0c1016e8; color: #aebac9; font-size: 13px; }
 .overlay button { padding: 8px 12px; border: 1px solid #36475a; }
 footer { display: flex; justify-content: space-between; gap: 10px; padding: 8px 22px; color: #788696; font-size: 11px; border-top: 1px solid #202a36; }
+.connection.live { color: #54c8a4; }
+.connection.waiting { color: #e0b45c; }
+.connection.offline { color: #ef8f8f; }
 @media (max-width: 620px) { header { padding: 0 12px; gap: 10px; justify-content: space-between; } .identity { gap: 6px; } footer { padding: 7px 12px; flex-direction: column; gap: 3px; } }
