@@ -427,9 +427,9 @@ class MonitorTests(unittest.TestCase):
         stored = self.conn.execute("SELECT * FROM os_calibration").fetchone()
         limits = json.loads(stored["limits_json"])
         self.assertAlmostEqual(limits["WINDOWS"]["peak_pct"], 10)
-        self.assertEqual(limits["WINDOWS"]["medium_pct"], 9.0)
-        self.assertEqual(limits["WINDOWS"]["critical_pct"], 15.0)
-        self.assertTrue(all(item["medium_pct"] == 9.0 and item["critical_pct"] == 15.0
+        self.assertEqual(limits["WINDOWS"]["medium_pct"], 11.0)
+        self.assertEqual(limits["WINDOWS"]["critical_pct"], 22.0)
+        self.assertTrue(all(item["medium_pct"] == 11.0 and item["critical_pct"] == 22.0
                             for item in limits.values()))
         self.assertEqual(json.loads(stored["response_json"]), data)
         self.assertEqual(osmon.collect(client, NOW), [])
@@ -464,14 +464,14 @@ class MonitorTests(unittest.TestCase):
         osmon.collect(client, NOW)
         existing = radar.pending_notifications(self.conn)
         self.assertEqual(len(existing), 1)
-        self.conn.execute("UPDATE os_calibration SET method='OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_V2'")
+        self.conn.execute("UPDATE os_calibration SET method='OS_WEEKLY_MEDIAN_4_CAL_20261126_19Z_FIXED_9_15PCT_V1'")
         self.conn.commit()
         self.assertEqual(osmon.collect(client, NOW), [])
         self.assertEqual(radar.pending_notifications(self.conn), existing)
         status = osmon.status(self.conn, NOW)
         self.assertEqual(status["method"], osmon.METHOD)
-        self.assertTrue(all(item["limits"]["medium_pct"] == 9.0 and
-                            item["limits"]["critical_pct"] == 15.0
+        self.assertTrue(all(item["limits"]["medium_pct"] == 11.0 and
+                            item["limits"]["critical_pct"] == 22.0
                             for item in status["systems"]))
 
     def test_existing_latest_sample_becomes_unavailable_if_api_withdraws_it(self):
@@ -543,7 +543,7 @@ class MonitorTests(unittest.TestCase):
         self.conn.execute("UPDATE os_calibration SET method='OS_WEEKLY_MEDIAN_4_V1'")
         self.conn.commit()
         later = fixture(NOW + 3*osmon.HOUR)
-        later["recent"]["WINDOWS"][-2:] = [.43, .40]
+        later["recent"]["WINDOWS"][-2:] = [.43, .38]
         client.get.side_effect = [initial, later]
         ids = osmon.collect(client, NOW + 3*osmon.HOUR)
         self.assertEqual(len(ids), 2)
