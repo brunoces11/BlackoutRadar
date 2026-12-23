@@ -22,7 +22,8 @@
   }
 
   function visibleRows(countries, expanded) {
-    return countries.slice(0, expanded ? 30 : 10);
+    const alert = item => item.status === 'relevant' || item.status === 'critical';
+    return [...countries.filter(alert), ...countries.filter(item => !alert(item))].slice(0, expanded ? 30 : 10);
   }
 
   function dateText(value, timezone) {

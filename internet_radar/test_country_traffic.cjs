@@ -14,6 +14,19 @@ assert.deepEqual(variation(0, 'normal'), {text: '▸ 0,0%', className: 'country-
 assert.deepEqual(variation(null), {text: '—', className: 'country-neutral'});
 assert.equal(visibleRows(Array(30).fill({}), false).length, 10);
 assert.equal(visibleRows(Array(30).fill({}), true).length, 30);
+const ranked = Array.from({length: 30}, (_, i) => ({code: String(i), status: 'normal'}));
+ranked[5].status = 'critical';
+ranked[20].status = 'relevant';
+ranked[25].status = 'unknown';
+assert.deepEqual(visibleRows(ranked, false).map(row => row.code), ['5', '20', '0', '1', '2', '3', '4', '6', '7', '8']);
+assert.deepEqual(visibleRows(ranked, true).map(row => row.code), ['5', '20', ...ranked.filter(row => !['5', '20'].includes(row.code)).map(row => row.code)]);
+assert.equal(ranked[0].code, '0');
+ranked[5].status = 'normal';
+assert.equal(visibleRows(ranked, false)[0].code, '20');
+ranked[20].status = 'normal';
+assert.deepEqual(visibleRows(ranked, false), ranked.slice(0, 10));
+const manyAlerts = ranked.map((row, i) => ({...row, status: i >= 15 ? 'relevant' : 'normal'}));
+assert.deepEqual(visibleRows(manyAlerts, false).map(row => row.code), manyAlerts.slice(15, 25).map(row => row.code));
 
 const html = fs.readFileSync(path.join(__dirname, 'dashboard.html'), 'utf8');
 assert.match(html, /<\/section>\s*<section class="panel country-section"[^>]*>/);
@@ -41,7 +54,7 @@ class Element {
 async function testInteraction() {
   const body = new Element(), expand = new Element(), health = new Element();
   const countries = Array.from({length: 30}, (_, i) => ({code: i === 0 ? 'BR' : 'US',
-    name: 'País', reference_share: 4.4, current_share: 3.1, variation: i === 0 ? -25 : 5, status: i === 0 ? 'relevant' : 'normal'}));
+    name: 'País', reference_share: 4.4, current_share: 3.1, variation: i === 20 ? -25 : 5, status: i === 20 ? 'relevant' : 'normal'}));
   const elements = {'country-rows': body, 'country-expand': expand, 'country-health': health};
   global.document = {getElementById: id => elements[id], createElement: () => new Element(), createTextNode: text => text};
   global.fetch = async () => ({ok: true, json: async () => ({countries, fresh: true, ready: 30, total: 30, current_hour: '2026-11-29T03:00:00Z'})});
