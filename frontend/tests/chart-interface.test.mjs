@@ -112,6 +112,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(persisted.drawings.length, 4);
   assert.equal(persisted.drawings[1].first.time, daily + 2 * 86400);
   assert.ok(persisted.drawings.every(item => item.id && item.line_style === 'solid'));
+  assert.ok(persisted.drawings.every(item => item.line_width === 1));
   await act(async () => pointer(window.document.querySelector('.drawing-hit'), 'pointerdown', 10, 10));
   assert.ok(window.document.querySelector('.drawing-settings'));
   const toolbar = window.document.querySelector('.drawing-settings');
@@ -121,8 +122,9 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => { pointer(dragHandle, 'pointerdown', 10, 10); pointer(dragHandle, 'pointermove', 60, 40); pointer(dragHandle, 'pointerup', 60, 40); });
   assert.match(toolbar.style.transform, /50px.*30px/);
   const widthSelect = window.document.querySelector('[aria-label="Espessura da linha"]');
-  await act(async () => { widthSelect.value = '4'; widthSelect.dispatchEvent(new window.Event('change', { bubbles: true })); });
-  assert.equal(widthSelect.value, '4');
+  assert.equal(widthSelect.querySelector('option[value="0.5"]').textContent, '0,5 px');
+  await act(async () => { widthSelect.value = '0.5'; widthSelect.dispatchEvent(new window.Event('change', { bubbles: true })); });
+  assert.equal(widthSelect.value, '0.5');
   assert.ok(window.document.querySelector('.drawing-settings'));
   await act(async () => { pointer(drawingLayer, 'pointermove', 10, 15); pointer(drawingLayer, 'pointerup', 10, 15); });
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
@@ -153,7 +155,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.ok(window.document.querySelector('.drawing-settings'));
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 350)); });
   assert.equal(persisted.drawings[0].line_style, 'dotted');
-  assert.equal(persisted.drawings[0].line_width, 4);
+  assert.equal(persisted.drawings[0].line_width, 0.5);
   assert.equal(persisted.drawings[0].color, '#ff0000');
   assert.equal(persisted.drawings[0].opacity, 45);
   assert.equal(persisted.revision, 4);

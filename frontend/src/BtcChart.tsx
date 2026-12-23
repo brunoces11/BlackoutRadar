@@ -159,11 +159,11 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     const time = Math.round(candles[left].time + (logical - left) * (candles[left + 1].time - candles[left].time));
     return Number.isFinite(time) && Number.isFinite(price) ? { time, price } : null;
   };
-  const createDrawing = (tool: DrawingTool, first: Anchor, second: Anchor): Drawing => ({ id: crypto.randomUUID(), tool, first, second, color: '#7db5ff', opacity: 100, line_width: 2, line_style: 'solid' });
+  const createDrawing = (tool: DrawingTool, first: Anchor, second: Anchor): Drawing => ({ id: crypto.randomUUID(), tool, first, second, color: '#7db5ff', opacity: 100, line_width: 1, line_style: 'solid' });
   const commit = (item: Drawing) => { onDrawingsChange(current => [...current, item]); draft.current = null; setPreview(null); completeRef.current(); };
   const updatePreview = (event: React.PointerEvent<SVGSVGElement>) => {
     const anchor = toAnchor(event), tool = toolRef.current;
-    if (tool && anchor && (draft.current || tool === 'horizontal')) setPreview({ id: 'preview', tool, first: draft.current ?? anchor, second: anchor, color: '#7db5ff', opacity: 100, line_width: 2, line_style: 'solid' });
+    if (tool && anchor && (draft.current || tool === 'horizontal')) setPreview({ id: 'preview', tool, first: draft.current ?? anchor, second: anchor, color: '#7db5ff', opacity: 100, line_width: 1, line_style: 'solid' });
   };
   const startCreate = (event: React.PointerEvent<SVGSVGElement>) => {
     if (event.button !== 0 || !toolRef.current) return;

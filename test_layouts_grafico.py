@@ -36,6 +36,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertNotEqual(first.drawings[0].id, first.drawings[1].id)
         self.assertEqual(first.drawings[0].opacity, 100)
+        self.assertEqual(first.drawings[0].line_width, 1)
         self.assertEqual(path.read_text(encoding='utf-8'), raw)
         saved = layouts.save_layout(first)
         self.assertEqual(saved.schema_version, 2)
@@ -47,6 +48,9 @@ class LayoutTests(unittest.TestCase):
             layouts.Layout.model_validate({'schema_version': 2, 'drawings': [drawing, drawing]})
         with self.assertRaises(ValueError):
             layouts.Drawing.model_validate({**drawing, 'line_width': 9})
+        with self.assertRaises(ValueError):
+            layouts.Drawing.model_validate({**drawing, 'line_width': 0.75})
+        self.assertEqual(layouts.Drawing.model_validate({**drawing, 'line_width': 0.5}).line_width, 0.5)
         with self.assertRaises(ValueError):
             layouts.Drawing.model_validate({**drawing, 'opacity': 101})
         self.assertEqual(layouts.Drawing.model_validate({**drawing, 'opacity': 45}).opacity, 45)
