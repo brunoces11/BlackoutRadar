@@ -10,7 +10,7 @@ from unittest.mock import patch
 from monitor_opcoes import MonitorOpcoes
 from livros_opcoes import Livro, LivroInvalido
 from coleta_opcoes import salvar_livros
-from api_grafico import app, ciclo_vida, status_monitor_opcoes
+from api_grafico import app
 from types import SimpleNamespace
 
 
@@ -116,23 +116,10 @@ class MonitorTests(unittest.IsolatedAsyncioTestCase):
             await segundo.iniciar()
             await segundo.parar()
 
-    async def test_ciclo_da_api_inicia_e_encerra_monitor(self):
-        class Simulado:
-            def __init__(self):
-                self.situacao = {'negocios_conectado': True}
-                self.livros = SimpleNamespace(status={'validos': 2, 'esperados': 2})
-                self.encerrou = False
-            async def iniciar(self):
-                pass
-            async def parar(self):
-                self.encerrou = True
-        simulador = Simulado()
-        with patch('monitor_opcoes.MonitorOpcoes', return_value=simulador):
-            async with ciclo_vida(app):
-                estado = status_monitor_opcoes(SimpleNamespace(app=app))
-                self.assertEqual(estado['livros']['validos'], 2)
-                self.assertTrue(estado['monitor']['negocios_conectado'])
-            self.assertTrue(simulador.encerrou)
+    async def test_api_nao_inicia_monitor(self):
+        with patch('monitor_opcoes.MonitorOpcoes') as monitor:
+            async with app.router.lifespan_context(app):
+                monitor.assert_not_called()
 
 
 class LivroTests(unittest.TestCase):

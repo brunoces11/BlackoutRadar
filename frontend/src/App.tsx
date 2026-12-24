@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
 import BtcChart from './BtcChart';
-import OptionsStatus from './OptionsStatus';
+import OptionsPanel from './OptionsPanel';
 import { candles, localCandles, DataChanged, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
 import { mergeMinute, subscribeCandles } from './live';
 import { useLayout } from './useLayout';
@@ -168,6 +168,7 @@ export default function App() {
     <header>
       <div className="identity"><strong>BTC Deribit</strong></div>
       {layoutMessage && <span className="layout-status" role="status">{layoutMessage}</span>}
+      <OptionsPanel />
     </header>
     <section className="chart-area">
       <aside className="drawing-toolbar" aria-label="Ferramentas de desenho">
@@ -207,7 +208,6 @@ export default function App() {
       <BtcChart selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={(change) => updateLayout(current => ({ drawings: change(current.drawings) }))} />
       <div className="status-indicators" aria-label="Status das conexões">
       <span tabIndex={0} className={`connection ${connection}`} title={`${connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'} — ${connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6m0 12h18M6 14l4-4 3 3 6-7"/></svg><span className="status-text">{connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'}</span></span>
-        <OptionsStatus />
       </div>
       {(loading || error) && <div className="overlay" role="status">{loading ? 'Carregando histórico…' : <><span>{error}</span><button onClick={() => setRetry((value) => value + 1)}>Tentar novamente</button></>}</div>}
     </section>

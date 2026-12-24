@@ -114,7 +114,7 @@ class IntegridadeTests(unittest.TestCase):
     def test_livro_recusa_nivel_inexistente_cruzamento_e_regressao_sem_mutacao(self):
         ruins = [alteracao(bids=[['change', 0.02, 1]]), alteracao(bids=[['delete', 0.02, 0]]),
                  alteracao(bids=[['new', 0.01, 2]]), alteracao(bids=[['new', 0.04, 1]]),
-                 alteracao(timestamp=99), alteracao(change_id=9)]
+                 alteracao(change_id=9)]
         for evento in ruins:
             livro = Livro(NOME)
             livro.aplicar(snapshot())
@@ -123,6 +123,12 @@ class IntegridadeTests(unittest.TestCase):
                 livro.aplicar(evento)
             self.assertEqual((livro.bids, livro.asks), antes)
             self.assertFalse(livro.valido)
+
+    def test_horario_regressivo_nao_invalida_sequencia_continua(self):
+        livro = Livro(NOME)
+        livro.aplicar(snapshot())
+        livro.aplicar(alteracao(timestamp=99))
+        self.assertTrue(livro.valido)
 
 
 class FluxoTests(unittest.IsolatedAsyncioTestCase):

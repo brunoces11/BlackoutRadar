@@ -1,33 +1,13 @@
 """API local de leitura para a interface gráfica."""
-from contextlib import asynccontextmanager
-import logging
 from typing import Literal
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from pydantic import ValidationError
 from dados_grafico import CandleStore, DadosAlterados
 from layouts_grafico import Layout, LayoutConflict, load_layout, save_layout
 from tempo_real import pagina_atual
+from opcoes_sob_demanda import catalogo, resumos, negocios, transmitir
 
-@asynccontextmanager
-async def ciclo_vida(app):
-    app.state.monitor_opcoes = None
-    app.state.erro_monitor_opcoes = None
-    try:
-        from monitor_opcoes import MonitorOpcoes
-        monitor = MonitorOpcoes()
-        await monitor.iniciar()
-        app.state.monitor_opcoes = monitor
-    except Exception as exc:
-        logging.exception('Não foi possível iniciar o monitor de opções')
-        app.state.erro_monitor_opcoes = f'{type(exc).__name__}: {exc}'
-    try:
-        yield
-    finally:
-        if app.state.monitor_opcoes is not None:
-            await app.state.monitor_opcoes.parar()
-
-
-app = FastAPI(title='BTC Graph', lifespan=ciclo_vida)
+app = FastAPI(title='BTC Graph')
 store = CandleStore()
 
 
@@ -57,13 +37,35 @@ def health():
     return {'status': 'ok'}
 
 
-@app.get('/api/monitor-opcoes/status')
-def status_monitor_opcoes(request: Request):
-    monitor = getattr(request.app.state, 'monitor_opcoes', None)
-    if monitor is None:
-        raise HTTPException(status_code=503, detail=getattr(request.app.state, 'erro_monitor_opcoes', None)
-                            or 'Monitor de opções indisponível')
-    return {'monitor': dict(monitor.situacao), 'livros': dict(monitor.livros.status)}
+@app.get('/api/opcoes/catalogo')
+def catalogo_opcoes(atualizar: bool = False):
+    try:
+        return catalogo(atualizar=atualizar)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get('/api/opcoes/resumos')
+def resumos_opcoes(moeda: Literal['BTC', 'USDC']):
+    try:
+        return resumos(moeda)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get('/api/opcoes/negocios')
+def negocios_opcoes(instrumento: str = Query(max_length=100), antes: int | None = Query(None, ge=1), limite: int = Query(100, ge=1, le=500)):
+    try:
+        return negocios(instrumento, antes, limite)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.websocket('/api/opcoes/ao-vivo')
+async def opcoes_ao_vivo(websocket: WebSocket, instrumento: str):
+    await transmitir(websocket, instrumento)
 
 
 @app.get('/api/live-candles')

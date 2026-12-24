@@ -6,11 +6,11 @@
 
 This repository provides Python automation for collecting Bitcoin market data via public APIs (no authentication keys or account required).
 
-## Continuous BTC options collection
+## BTC options on demand
 
-When the chart API runs, a background monitor records BTC options settled in any available currency, including BTC and USDC. It discovers instruments and expirations, subscribes to public trades and full-depth order books, and stores book snapshots and aggregated best quotes every 15 seconds in `dados_opcoes/deribit.sqlite3`. This runtime database is not versioned. Inspect `/api/monitor-opcoes/status` for connection state, snapshot coverage, collection errors and trade-gap recovery.
+The chart can query active BTC options settled in BTC or USDC while the options panel is open. Selecting a contract starts a temporary public WebSocket subscription for its full-depth order book, ticker and trades. Quotes refresh every 15 seconds; the selected book updates as notifications arrive. Market data is held in memory and is not written to the options SQLite database. The existing database is left untouched.
 
-Book snapshots are observations, not a record of every intermediate change. Missing book updates invalidate the affected book until it is resubscribed; disconnects leave gaps that cannot be reconstructed as historical order books. The monitor attempts to recover public trades after interruptions but cannot guarantee complete history, particularly for delayed publications. Public trades do not reveal participant identities. Collection stops when less than 5 GiB of free disk remains; data already collected is retained. Full-depth snapshots can consume several gigabytes per day depending on market activity.
+Historical public trades are requested in pages from the current and historical Deribit servers. Availability and delayed publication limit their completeness. Past order books are not supplied by these endpoints; a disconnect requires a new book snapshot and does not reconstruct missed changes. Public trades do not reveal participant identities.
 
 ## Volume, Aggression, and Open Interest
 

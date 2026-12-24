@@ -45,8 +45,8 @@ class Livro:
             raise LivroInvalido('Identificação ou horário inválido')
         if tipo == 'change' and (not self.valido or evento.get('prev_change_id') != self.change_id):
             raise LivroInvalido('Lacuna na sequência do livro')
-        if tipo == 'change' and (novo_id <= self.change_id or timestamp < self.timestamp):
-            raise LivroInvalido('Sequência ou horário do livro regrediu')
+        if tipo == 'change' and novo_id <= self.change_id:
+            raise LivroInvalido('Sequência do livro regrediu')
         alteracoes = {}
         for lado in ('bids', 'asks'):
             niveis = evento.get(lado)
