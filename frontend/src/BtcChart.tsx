@@ -6,7 +6,8 @@ const priceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0
 
 type Anchor = { time: number; price: number };
 type Projection = { id: string; tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
-type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void; historyAction?: number };
+type OptionPoint = { id: string; time: number; price: number; resolution: string; contracts: string[] };
+type Props = { markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: { time: number; price: number }) => void; data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void; historyAction?: number };
 
 function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeScale']>, candles: CandlestickData<UTCTimestamp>[], time: number): number | null {
   if (candles.length < 2) return null;
@@ -21,7 +22,7 @@ function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeSc
   return next === null ? null : x + fraction * (next - x);
 }
 
-export default function BtcChart({ data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, onSelect, historyAction }: Props) {
+export default function BtcChart({ markingOptions, optionPoints = [], onOptionPoint, data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, onSelect, historyAction }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const toolRef = useRef(drawingTool);
   const completeRef = useRef(onDrawingComplete);
@@ -35,6 +36,9 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
   const drawingsRef = useRef(drawings);
   const dataForDrawings = useRef(data);
   const [projected, setProjected] = useState<Projection[]>([]);
+  const pointsRef = useRef(optionPoints);
+  const [projectedPoints, setProjectedPoints] = useState<{ id: string; x: number; y: number }[]>([]);
+  pointsRef.current = optionPoints;
   toolRef.current = drawingTool;
   drawingsRef.current = drawings;
   completeRef.current = onDrawingComplete;
@@ -88,6 +92,7 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     let frame: number;
     let previousProjection = '';
+    let previousPoints = '';
     const project = () => {
       const candles = dataForDrawings.current;
       const next: Projection[] = [];
@@ -102,6 +107,13 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
       }
       const serialized = JSON.stringify(next);
       if (serialized !== previousProjection) { previousProjection = serialized; setProjected(next); }
+      const pane = chart.paneSize();
+      const points = pointsRef.current.flatMap(point => {
+        const x = timeCoordinate(chart.timeScale(), candles, point.time), y = series.priceToCoordinate(point.price);
+        return x !== null && y !== null && x >= 0 && x < pane.width && y >= 0 && y < pane.height ? [{ id: point.id, x, y }] : [];
+      });
+      const serializedPoints = JSON.stringify(points);
+      if (serializedPoints !== previousPoints) { previousPoints = serializedPoints; setProjectedPoints(points); }
       frame = window.requestAnimationFrame(project);
     };
     frame = window.requestAnimationFrame(project);
@@ -164,6 +176,18 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     const left = Math.max(0, Math.min(Math.floor(logical), candles.length - 2));
     const time = Math.round(candles[left].time + (logical - left) * (candles[left + 1].time - candles[left].time));
     return Number.isFinite(time) && Number.isFinite(price) ? { time, price } : null;
+  };
+  const placeOptionPoint = (event: React.PointerEvent<SVGRectElement>) => {
+    if (event.button !== 0 || !chartRef.current || !seriesRef.current || !svgRef.current) return;
+    const bounds = svgRef.current.getBoundingClientRect();
+    const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
+    const logical = chartRef.current.timeScale().coordinateToLogical(x), price = seriesRef.current.coordinateToPrice(y);
+    const candles = dataForDrawings.current;
+    if (logical === null || price === null || price <= 0) return;
+    const index = Math.round(logical);
+    if (index < 0 || index >= candles.length) return;
+    event.preventDefault(); event.stopPropagation();
+    onOptionPoint({ time: candles[index].time, price });
   };
   const createDrawing = (tool: DrawingTool, first: Anchor, second: Anchor): Drawing => ({ id: crypto.randomUUID(), tool, first, second, color: '#7db5ff', opacity: 100, line_width: 1, line_style: 'solid' });
   const commit = (item: Drawing) => { onDrawingsChange(current => [...current, item]); draft.current = null; setPreview(null); completeRef.current(); };
@@ -228,7 +252,7 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
   }
   const pane = chartRef.current?.paneSize();
   return <div className="chart" aria-label="Gráfico de candles BTC perpetual">
-    <div className={`chart-inner${drawingTool ? ' drawing-active' : ''}`} ref={container} onPointerDown={() => { if (!drawingTool) onSelect(null); }} />
+    <div className={`chart-inner${drawingTool || markingOptions ? ' drawing-active' : ''}`} ref={container} onPointerDown={() => { if (!drawingTool) onSelect(null); }} />
     <svg ref={svgRef} className="drawing-layer" onPointerDown={startCreate} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { gesture.current = null; createGesture.current = null; movingRef.current = null; setMoving(null); }}>
       {drawingTool && pane && <rect className="drawing-input" x="0" y="0" width={pane.width} height={pane.height} fill="transparent" />}
       {projections.map((item) => { const drawing = moving?.id === item.id ? moving : item.id === 'preview' ? preview : drawings.find(d => d.id === item.id); if (!drawing) return null;
@@ -245,6 +269,8 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
           {selected && item.tool !== 'horizontal' && [[item.x1,item.y1,'first'],[item.x2,item.y2,'second'], ...(item.tool === 'rectangle' ? [[item.x2,item.y1,'top-right'],[item.x1,item.y2,'bottom-left']] : [])].map(([x,y,handle]) => <circle key={String(handle)} className="drawing-handle" cx={Number(x)} cy={Number(y)} r="5" strokeOpacity="1" fillOpacity="1" strokeDasharray="none" onPointerDown={hit(String(handle))} />)}
         </g>;
       })}
+      {markingOptions && pane && <rect className="drawing-input option-point-input" x="0" y="0" width={pane.width} height={pane.height} fill="transparent" onPointerDown={placeOptionPoint} />}
     </svg>
+    {projectedPoints.map(position => { const point = optionPoints.find(item => item.id === position.id); if (!point) return null; return <div className={`option-point${position.x > (pane?.width ?? 0) - 200 ? ' near-right' : ''}${position.y < 200 ? ' near-top' : ''}`} key={point.id} style={{ left: position.x, top: position.y }}><span className="option-point-dot" /><div className="option-point-box"><strong>{new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'short' }).format(new Date(point.time * 1000))} · {point.resolution}</strong>{point.contracts.map(contract => <div key={contract}>{contract}<br />Máx.: — · Mín.: —</div>)}<small>Preços indisponíveis</small></div></div>; })}
   </div>;
 }

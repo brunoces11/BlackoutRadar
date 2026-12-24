@@ -17,10 +17,19 @@ const drawingColors = ['#ff0000', '#ff8000', '#ffff00', '#80ff00', '#00ff00', '#
 const grayColors = ['#000000', '#333333', '#666666', '#999999', '#cccccc', '#ffffff'];
 
 export default function App() {
-  const [selectedStrikes, setSelectedStrikes] = useState<string[]>([]);
-  const [strikesCompact, setStrikesCompact] = useState(false);
-  const strikeDetails = useRef<HTMLDetailsElement>(null);
-  const toggleStrike = (strike: string) => setSelectedStrikes(current => current.includes(strike) ? current.filter(item => item !== strike) : [...current, strike]);
+  const [selectedStrikes, setSelectedStrikes] = useState<Record<string, string[]>>({});
+  const [compactDates, setCompactDates] = useState<string[]>([]);
+  const [markingOptions, setMarkingOptions] = useState(false);
+  const [optionPoints, setOptionPoints] = useState<{ id: string; time: number; price: number; resolution: string; contracts: string[] }[]>([]);
+  const toggleStrike = (date: string, strike: string) => setSelectedStrikes(current => {
+    const choices = current[date] ?? [];
+    return { ...current, [date]: choices.includes(strike) ? choices.filter(item => item !== strike) : [...choices, strike] };
+  });
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setMarkingOptions(false); };
+    window.addEventListener('keydown', cancel);
+    return () => window.removeEventListener('keydown', cancel);
+  }, []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [lineMenuOpen, setLineMenuOpen] = useState(false);
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
@@ -191,29 +200,29 @@ export default function App() {
     <header>
       <div className="identity"><strong>BTC Deribit</strong></div>
       <nav className="expiry-tabs" aria-label="Datas de vencimento">
-        {['24 dez 26', '25 dez 26', '26 dez 26', '27 dez 26', '1 jan 27', '8 jan 27', '29 jan 27', '26 fev 27', '26 mar 27', '25 jun 27', '24 set 27'].map((date, index) => index === 2 ? (
-          <details key={date} ref={strikeDetails} className="expiry-tab expiry-tab-menu">
-            <summary onClick={event => { if (strikesCompact && strikeDetails.current?.open) { event.preventDefault(); setStrikesCompact(false); } }}>{date}</summary>
-            <div className={`strike-menu${strikesCompact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes ilustrativos de ${date}`}>
-              {strikesCompact ? <div className="strike-selection" aria-label="Strikes selecionados">
-                {selectedStrikes.map(strike => <span key={strike} className="strike-selection-item"><span aria-hidden="true">✓</span> {strike}</span>)}
-                <button type="button" className="strike-clear" aria-label="Limpar seleção de strikes" title="Limpar seleção" onClick={() => { setSelectedStrikes([]); setStrikesCompact(false); if (strikeDetails.current) strikeDetails.current.open = false; }}>×</button>
+        {['24 dez 26', '25 dez 26', '26 dez 26', '27 dez 26', '1 jan 27', '8 jan 27', '29 jan 27', '26 fev 27', '26 mar 27', '25 jun 27', '24 set 27'].map(date => {
+          const choices = selectedStrikes[date] ?? [];
+          const compact = compactDates.includes(date);
+          return <details key={date} className="expiry-tab expiry-tab-menu">
+            <summary onClick={event => { if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>{date}</summary>
+            <div className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes ilustrativos de ${date}`}>
+              {compact ? <div className="strike-selection" aria-label="Strikes selecionados">
+                {choices.map(strike => <span key={strike} className="strike-selection-item"><span aria-hidden="true">✓</span> {strike}</span>)}
+                <button type="button" className="strike-clear" aria-label="Limpar seleção de strikes" title="Limpar seleção" onClick={event => { setSelectedStrikes(current => ({ ...current, [date]: [] })); setCompactDates(current => current.filter(item => item !== date)); setMarkingOptions(false); const details = event.currentTarget.closest('details'); if (details) details.open = false; }}>×</button>
               </div> : <>
               <table>
                 <thead><tr><th scope="col">C</th><th scope="col">Price</th><th scope="col">P</th></tr></thead>
-                <tbody>{['20.000', '30.000', '40.000', '50.000'].map(price => (
-                  <tr key={price}>
-                    <td><input type="checkbox" aria-label={`Call ${price}`} checked={selectedStrikes.includes(`Call ${price}`)} onChange={() => toggleStrike(`Call ${price}`)} /></td>
-                    <td>{price}</td>
-                    <td><input type="checkbox" aria-label={`Put ${price}`} checked={selectedStrikes.includes(`Put ${price}`)} onChange={() => toggleStrike(`Put ${price}`)} /></td>
-                  </tr>
-                ))}</tbody>
+                <tbody>{['20.000', '30.000', '40.000', '50.000'].map(price => <tr key={price}>
+                  <td><input type="checkbox" aria-label={`Call ${price}`} checked={choices.includes(`Call ${price}`)} onChange={() => toggleStrike(date, `Call ${price}`)} /></td>
+                  <td>{price}</td>
+                  <td><input type="checkbox" aria-label={`Put ${price}`} checked={choices.includes(`Put ${price}`)} onChange={() => toggleStrike(date, `Put ${price}`)} /></td>
+                </tr>)}</tbody>
               </table>
-              <div className="strike-menu-actions"><button type="button" onClick={() => { if (selectedStrikes.length) setStrikesCompact(true); else if (strikeDetails.current) strikeDetails.current.open = false; }}>OK</button></div>
+              <div className="strike-menu-actions"><button type="button" onClick={event => { if (choices.length) { setCompactDates(current => [...current.filter(item => item !== date), date]); setDrawingTool(null); setSelectedId(null); setMarkingOptions(true); } else { const details = event.currentTarget.closest('details'); if (details) details.open = false; } }}>OK</button></div>
               </>}
             </div>
-          </details>
-        ) : <span key={date} className="expiry-tab">{date}</span>)}
+          </details>;
+        })}
       </nav>
       {layoutMessage && <span className="layout-status" role="status">{layoutMessage}</span>}
       <OptionsPanel />
@@ -225,10 +234,10 @@ export default function App() {
         </div>
         <div className="toolbar-separator" aria-hidden="true" />
         <div className="drawing-tools">
-        <button type="button" aria-label="Linha de tendência" title="Linha de tendência: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'trend'} onClick={() => { setSelectedId(null); setDrawingTool((current) => current === 'trend' ? null : 'trend'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 20 5"/><circle cx="4" cy="19" r="1.5"/><circle cx="20" cy="5" r="1.5"/></svg></button>
-        <button type="button" aria-label="Suporte e resistência" title="Linha horizontal: clique no preço desejado" aria-pressed={drawingTool === 'horizontal'} onClick={() => { setSelectedId(null); setDrawingTool((current) => current === 'horizontal' ? null : 'horizontal'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="1.5"/></svg></button>
-        <button type="button" aria-label="Retângulo com variação percentual" title="Retângulo: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'rectangle'} onClick={() => { setSelectedId(null); setDrawingTool((current) => current === 'rectangle' ? null : 'rectangle'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="m9 15 6-6"/><circle cx="9" cy="9" r=".8"/><circle cx="15" cy="15" r=".8"/></svg></button>
-        <button type="button" aria-label="Retração de Fibonacci" title="Retração de Fibonacci: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'fibonacci'} onClick={() => { setSelectedId(null); setDrawingTool((current) => current === 'fibonacci' ? null : 'fibonacci'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M7 9h13M4 12h16M7 15h13M4 19h16"/></svg></button>
+        <button type="button" aria-label="Linha de tendência" title="Linha de tendência: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'trend'} onClick={() => { setMarkingOptions(false); setSelectedId(null); setDrawingTool((current) => current === 'trend' ? null : 'trend'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19 20 5"/><circle cx="4" cy="19" r="1.5"/><circle cx="20" cy="5" r="1.5"/></svg></button>
+        <button type="button" aria-label="Suporte e resistência" title="Linha horizontal: clique no preço desejado" aria-pressed={drawingTool === 'horizontal'} onClick={() => { setMarkingOptions(false); setSelectedId(null); setDrawingTool((current) => current === 'horizontal' ? null : 'horizontal'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="1.5"/></svg></button>
+        <button type="button" aria-label="Retângulo com variação percentual" title="Retângulo: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'rectangle'} onClick={() => { setMarkingOptions(false); setSelectedId(null); setDrawingTool((current) => current === 'rectangle' ? null : 'rectangle'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/><path d="m9 15 6-6"/><circle cx="9" cy="9" r=".8"/><circle cx="15" cy="15" r=".8"/></svg></button>
+        <button type="button" aria-label="Retração de Fibonacci" title="Retração de Fibonacci: clique em dois pontos do gráfico" aria-pressed={drawingTool === 'fibonacci'} onClick={() => { setMarkingOptions(false); setSelectedId(null); setDrawingTool((current) => current === 'fibonacci' ? null : 'fibonacci'); }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M7 9h13M4 12h16M7 15h13M4 19h16"/></svg></button>
         </div>
         <button type="button" className="timezone-trigger" aria-label="Escolher fuso horário" title={timeZone === 'UTC' ? 'Deribit · UTC' : 'Brasil · Brasília / Rio de Janeiro'} onClick={() => timezoneDialog.current?.showModal()}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>
       </aside>
@@ -253,7 +262,7 @@ export default function App() {
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
-      <BtcChart selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
+      <BtcChart markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={(point) => { const contracts = compactDates.flatMap(date => (selectedStrikes[date] ?? []).map(strike => `${date} · ${strike}`)); if (contracts.length) setOptionPoints(current => [...current, { ...point, id: crypto.randomUUID(), resolution, contracts }]); }} selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
       <div className="status-indicators" aria-label="Status das conexões">
       <span tabIndex={0} className={`connection ${connection}`} title={`${connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'} — ${connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6m0 12h18M6 14l4-4 3 3 6-7"/></svg><span className="status-text">{connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'}</span></span>
       </div>

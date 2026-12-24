@@ -127,3 +127,11 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .drawing-settings .drawing-opacity input[type="range"]::-moz-range-thumb { width: 8px; height: 8px; border: 0; border-radius: 50%; background: #7db5ff; }
 .drawing-settings .drawing-opacity input[type="number"] { width: 32px; height: 20px; padding: 1px; color: #dbe3ed; background: #263648; border: 1px solid #526174; border-radius: 3px; font: inherit; appearance: textfield; -moz-appearance: textfield; }
 .drawing-settings .drawing-opacity input[type="number"]::-webkit-inner-spin-button, .drawing-settings .drawing-opacity input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+.option-point { position: absolute; z-index: 4; pointer-events: none; }
+.option-point-dot { position: absolute; width: 7px; height: 7px; transform: translate(-50%, -50%); border-radius: 50%; background: #7db5ff; }
+.option-point-box { pointer-events: auto; position: absolute; left: 6px; bottom: 5px; min-width: 175px; max-height: 190px; overflow: auto; padding: 7px 9px; border: 1px solid #526174; border-radius: 4px; color: #e4ebf3; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
+.option-point-box strong, .option-point-box small { display: block; }
+.option-point-box small { color: #aebac9; }
+.option-point.near-right .option-point-box { left: auto; right: 6px; }
+.option-point.near-top .option-point-box { bottom: auto; top: 5px; }
