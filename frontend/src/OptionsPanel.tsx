@@ -119,7 +119,6 @@ export default function OptionsPanel() {
   }, [selected, before, loadingMore]);
 
   return <>
-    <button type="button" className="options-trigger" onClick={() => setOpen(true)}>Opções BTC</button>
     {open && <div className="options-overlay" role="dialog" aria-modal="true" aria-label="Opções BTC">
       <div className="options-panel">
         <header><strong>Opções BTC · Deribit</strong><button type="button" onClick={() => { setOpen(false); setSelected(''); }}>Fechar</button></header>

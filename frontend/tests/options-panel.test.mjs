@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { createRequire } from 'node:module';
 import process from 'node:process';
 
-test('consulta sob demanda abre e fecha o livro do contrato selecionado', async () => {
+test('painel não exibe botão nem consulta dados sem abertura', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://127.0.0.1:5173/' });
   globalThis.window = dom.window; globalThis.document = dom.window.document; globalThis.location = dom.window.location;
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,15 +26,8 @@ test('consulta sob demanda abre e fecha o livro do contrato selecionado', async 
   const root = createRoot(dom.window.document.getElementById('root'));
   await act(async () => root.render(React.createElement(component.exports.default)));
   assert.equal(requests.length, 0);
-  await act(async () => dom.window.document.querySelector('.options-trigger').click());
-  assert.ok(requests.some(url => url.includes('catalogo')));
-  await act(async () => dom.window.document.querySelector('.options-chain tbody button').click());
-  assert.equal(sockets.length, 1);
-  assert.match(sockets[0].url, /BTC-26DEC26-44000-P/);
-  await act(async () => { sockets[0].onmessage({ data: JSON.stringify({ tipo: 'conectado' }) }); sockets[0].onmessage({ data: JSON.stringify({ tipo: 'livro', dados: { origem_ms: 1797978842019, bids: [['0.01', '2']], asks: [['0.02', '3']] } }) }); });
-  assert.match(dom.window.document.querySelector('.options-detail').textContent, /0\.01/);
-  await act(async () => [...dom.window.document.querySelectorAll('button')].find(b => b.textContent === 'Fechar').click());
-  assert.equal(sockets[0].closed, true);
+  assert.equal(dom.window.document.querySelector('.options-trigger'), null);
+  assert.equal(sockets.length, 0);
   await act(async () => root.unmount());
   dom.window.close();
 });

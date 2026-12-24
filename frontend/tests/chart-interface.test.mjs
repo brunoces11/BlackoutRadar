@@ -80,7 +80,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(requests[0].resolution, '1D');
   assert.equal(batches.at(-1).at(-1).time, daily);
   assert.equal(window.document.querySelector('.identity strong').textContent, 'BTC Deribit');
-  assert.equal(window.document.querySelector('.options-trigger').textContent, 'Opções BTC');
+  assert.equal(window.document.querySelector('.options-trigger'), null);
   assert.equal(window.document.querySelector('header .options-status, header .connection'), null);
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.56), '1.235');
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.12), '1.234');
