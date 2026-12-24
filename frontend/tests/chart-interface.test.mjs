@@ -80,7 +80,8 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(requests[0].resolution, '1D');
   assert.equal(batches.at(-1).at(-1).time, daily);
   assert.equal(window.document.querySelector('.identity strong').textContent, 'BTC Deribit');
-  assert.match(window.document.querySelector('.options-status').textContent, /Opções: verificar coleta/);
+  assert.match(window.document.querySelector('.status-indicators .options-status').title, /Opções: verificar coleta/);
+  assert.equal(window.document.querySelector('header .options-status, header .connection'), null);
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.56), '1.235');
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.12), '1.234');
   window.SVGElement.prototype.setPointerCapture = function () {};
@@ -185,9 +186,9 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(updates.at(-1).close, 13);
   assert.match(window.document.body.textContent, /Ao vivo/);
   assert.equal(window.document.querySelector('footer'), null);
-  const connection = window.document.querySelector('header .connection');
+  const connection = window.document.querySelector('.chart-area .status-indicators .connection');
   assert.match(connection.textContent, /Ao vivo · Deribit/);
-  assert.match(connection.title, /^Última atualização recebida: .* UTC$/);
+  assert.match(connection.title, /^Ao vivo · Deribit — Última atualização recebida: .* UTC$/);
   const periods = [...window.document.querySelectorAll('.period-list button')];
   assert.deepEqual(periods.map(button => button.textContent), ['15m', '30m', '1h', '2h', '4h', '8h', '12h', '1d', '1w']);
   await act(async () => periods[5].click());
@@ -210,7 +211,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   window.setTimeout = fn => { reconnect = fn; return 999; };
   await act(async () => sockets.at(-1).onclose());
   assert.match(window.document.body.textContent, /Desconectado/);
-  assert.match(connection.title, /^Referência: .* UTC$/);
+  assert.match(connection.title, /^Desconectado · tentando reconectar — Referência: .* UTC$/);
   assert.equal(typeof reconnect, 'function');
   const previousRequests = requests.length;
   await act(async () => { reconnect(); await Promise.resolve(); });

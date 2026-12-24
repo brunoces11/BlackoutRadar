@@ -37,6 +37,9 @@ test('estado da coleta indica cobertura completa, lacuna e indisponibilidade', a
     const root = createRoot(dom.window.document.getElementById('root'));
     await act(async () => root.render(React.createElement(component.exports.default)));
     assert.match(dom.window.document.body.textContent, new RegExp(expected));
+    const indicator = dom.window.document.querySelector('.options-status');
+    assert.equal(indicator.classList.contains(expected === 'Opções: coletando' ? 'live' : 'offline'), true);
+    assert.match(indicator.title, new RegExp(expected));
     await act(async () => root.unmount());
   }
   dom.window.close();

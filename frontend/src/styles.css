@@ -33,19 +33,17 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .timezone-dialog h2 { margin: 0 0 12px; font-size: 15px; }
 .timezone-dialog button { display: block; width: 100%; padding: 9px; text-align: left; }
 .timezone-dialog button[aria-pressed="true"] { color: #7db5ff; background: #172b42; }
-.connection { margin-left: auto; font-size: 11px; white-space: nowrap; }
-.connection.live { color: #54c8a4; }
-.connection.waiting { color: #e0b45c; }
-.connection.offline { color: #ef8f8f; }
-.options-status { font-size: 11px; white-space: nowrap; }
-.options-status.live { color: #54c8a4; }
-.options-status.waiting { color: #e0b45c; }
-.options-status.offline { color: #ef8f8f; }
+.status-indicators { position: absolute; z-index: 6; right: 4px; bottom: 4px; display: flex; gap: 3px; padding: 2px; border-radius: 4px; background: #0c1016; }
+.connection, .options-status { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 3px; cursor: default; }
+.connection svg, .options-status svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.connection.live, .options-status.live { color: #54c8a4; }
+.connection.waiting, .connection.offline, .options-status.waiting, .options-status.offline { color: #ef8f8f; }
+.status-text { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .options-status:focus-visible { outline: 2px solid #7db5ff; outline-offset: 2px; }
 .layout-status { color: #e0b45c; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layout-loading { margin: auto; display: flex; gap: 12px; align-items: center; color: #aebac9; font-size: 13px; }
 .layout-loading button { padding: 8px 12px; border: 1px solid #36475a; }
-@media (max-width: 620px) { header { padding: 0 12px; gap: 10px; } .identity { gap: 6px; } .connection, .options-status { overflow: hidden; text-overflow: ellipsis; } }
+@media (max-width: 620px) { header { padding: 0 12px; gap: 10px; } .identity { gap: 6px; } }
 
 .drawing-input { pointer-events: all; cursor: crosshair; }
 .drawing-hit { stroke: transparent; stroke-width: 14; stroke-dasharray: none; pointer-events: stroke; cursor: move; }

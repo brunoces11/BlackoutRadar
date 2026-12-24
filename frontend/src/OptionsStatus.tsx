@@ -33,7 +33,7 @@ export default function OptionsStatus() {
     void poll();
     return () => { active = false; controller?.abort(); window.clearTimeout(timer); };
   }, []);
-  if (!status && !unavailable) return <span className="options-status waiting">● Opções: iniciando</span>;
+  if (!status && !unavailable) return <span tabIndex={0} className="options-status waiting" title="Opções: iniciando" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 12h8M8 15h5"/></svg><span className="status-text">Opções: iniciando</span></span>;
   const livros = status?.livros;
   const monitor = status?.monitor;
   const recente = (ms: number | null | undefined) => typeof ms === 'number' && Date.now() - ms < 45000 && ms <= Date.now() + 5000;
@@ -46,7 +46,7 @@ export default function OptionsStatus() {
     `interrupções do livro: ${monitor?.lacunas_livros ?? '?'}. Histórico completo: ${monitor?.historico_completo === true ? 'sim' : 'não comprovado'}. ` +
     `${monitor?.autenticacao_necessaria ? 'Configure a autenticação Deribit para coletar na maior resolução disponível. ' : ''}` +
     `Recuperação: ${monitor?.recuperacao ?? 'desconhecida'}. ${livros?.erro || monitor?.erro || ''}`;
-  return <span tabIndex={0} className={`options-status ${ok ? 'live' : 'offline'}`} title={detail} role="status">
-    {ok ? '● Opções: coletando' : '● Opções: verificar coleta'}
+  return <span tabIndex={0} className={`options-status ${ok ? 'live' : 'offline'}`} title={`${ok ? 'Opções: coletando' : 'Opções: verificar coleta'} — ${detail}`} role="status">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 12h8M8 15h5"/></svg><span className="status-text">{ok ? 'Opções: coletando' : 'Opções: verificar coleta'}</span>
   </span>;
 }
