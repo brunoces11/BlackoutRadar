@@ -22,14 +22,33 @@ export default function App() {
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [drawingTool, setDrawingTool] = useState<DrawingTool | null>(null);
   const [toolbarOffset, setToolbarOffset] = useState({ x: 0, y: 0 });
+  const [historyAction, setHistoryAction] = useState(0);
+  const opacityGroup = useRef<string | undefined>(undefined);
   const toolbarDrag = useRef<{ pointerId: number; x: number; y: number; offsetX: number; offsetY: number } | null>(null);
   useEffect(() => { setLineMenuOpen(false); setColorMenuOpen(false); }, [selectedId]);
-  const { layout, update: updateLayout, message: layoutMessage, retryLoad } = useLayout();
+  const { layout, update: updateLayout, updateDrawings, navigateDrawings, message: layoutMessage, retryLoad } = useLayout();
   const deleteSelected = useCallback(() => {
     if (!selectedId) return;
-    updateLayout(current => ({ drawings: current.drawings.filter(item => item.id !== selectedId) }));
+    updateDrawings(drawings => drawings.filter(item => item.id !== selectedId));
     setSelectedId(null);
-  }, [selectedId, updateLayout]);
+  }, [selectedId, updateDrawings]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing || event.defaultPrevented || document.body.classList.contains('target-mode-enabled') || document.querySelector('dialog[open]')) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      const target = event.target;
+      if (target instanceof window.Element && (target.closest('input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable]:not([contenteditable="false"])') || (target instanceof window.HTMLElement && target.isContentEditable))) return;
+      if (!navigateDrawings(key === 'z' ? 'undo' : 'redo')) return;
+      event.preventDefault();
+      opacityGroup.current = undefined;
+      setDrawingTool(null);
+      setSelectedId(null);
+      setHistoryAction(value => value + 1);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navigateDrawings]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Delete' || !selectedId || event.repeat || event.isComposing || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || document.body.classList.contains('target-mode-enabled') || document.querySelector('dialog[open]')) return;
@@ -205,7 +224,7 @@ export default function App() {
       </aside>
       {layout.drawings.find(item => item.id === selectedId) && (() => {
         const selected = layout.drawings.find(item => item.id === selectedId)!;
-        const change = (patch: Partial<Drawing>) => { setSelectedId(selected.id); updateLayout(current => ({ drawings: current.drawings.map(item => item.id === selected.id ? { ...item, ...patch } : item) })); };
+        const change = (patch: Partial<Drawing>, group?: string) => { setSelectedId(selected.id); updateDrawings(drawings => drawings.map(item => item.id === selected.id ? { ...item, ...patch } : item), group); };
         return <div className="drawing-settings" role="toolbar" aria-label="Configurações do desenho" style={{ transform: `translate(calc(-50% + ${toolbarOffset.x}px), ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setLineMenuOpen(false); setColorMenuOpen(false); } }}>
           <span className="drawing-settings-drag" aria-label="Arrastar barra de configurações" title="Arrastar barra de configurações" onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); toolbarDrag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, offsetX: toolbarOffset.x, offsetY: toolbarOffset.y }; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={event => { const drag = toolbarDrag.current; if (drag?.pointerId === event.pointerId) setToolbarOffset({ x: drag.offsetX + event.clientX - drag.x, y: drag.offsetY + event.clientY - drag.y }); }} onPointerUp={event => { if (toolbarDrag.current?.pointerId === event.pointerId) toolbarDrag.current = null; }} onPointerCancel={() => { toolbarDrag.current = null; }}><svg viewBox="0 0 8 16" aria-hidden="true"><circle cx="2" cy="3" r="1"/><circle cx="6" cy="3" r="1"/><circle cx="2" cy="8" r="1"/><circle cx="6" cy="8" r="1"/><circle cx="2" cy="13" r="1"/><circle cx="6" cy="13" r="1"/></svg></span>
           <div className="drawing-color-menu">
@@ -213,7 +232,7 @@ export default function App() {
             {colorMenuOpen && <div className="drawing-color-panel" role="dialog" aria-label="Paleta de cores">
               <div className="drawing-color-swatches" aria-label="Cores">{drawingColors.map(color => <button key={color} type="button" aria-label={`Cor ${color}`} aria-pressed={selected.color.toLowerCase() === color} title={color} style={{ backgroundColor: color }} onClick={() => change({ color })} />)}</div>
               <div className="drawing-gray-swatches" aria-label="Tons de cinza">{grayColors.map(color => <button key={color} type="button" aria-label={`Cor ${color}`} aria-pressed={selected.color.toLowerCase() === color} title={color} style={{ backgroundColor: color }} onClick={() => change({ color })} />)}</div>
-              <label className="drawing-opacity"><span>Opacidade</span><input type="range" aria-label="Opacidade do desenho" min="0" max="100" step="1" value={selected.opacity ?? 100} onChange={event => change({ opacity: Number(event.target.value) })} /><input type="number" aria-label="Opacidade em porcentagem" min="0" max="100" step="1" value={selected.opacity ?? 100} onChange={event => { const value = event.target.valueAsNumber; if (Number.isFinite(value)) change({ opacity: Math.min(100, Math.max(0, Math.round(value))) }); }} /><span>%</span></label>
+              <label className="drawing-opacity"><span>Opacidade</span><input type="range" aria-label="Opacidade do desenho" min="0" max="100" step="1" value={selected.opacity ?? 100} onPointerDown={() => { opacityGroup.current = crypto.randomUUID(); }} onPointerUp={() => { opacityGroup.current = undefined; }} onPointerCancel={() => { opacityGroup.current = undefined; }} onBlur={() => { opacityGroup.current = undefined; }} onChange={event => change({ opacity: Number(event.target.value) }, opacityGroup.current)} /><input type="number" aria-label="Opacidade em porcentagem" min="0" max="100" step="1" value={selected.opacity ?? 100} onChange={event => { const value = event.target.valueAsNumber; if (Number.isFinite(value)) change({ opacity: Math.min(100, Math.max(0, Math.round(value))) }); }} /><span>%</span></label>
             </div>}
           </div>
           <label className="drawing-select" title={`Espessura: ${selected.line_width} px`}><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M2 3h16" strokeWidth="1"/><path d="M2 9h16" strokeWidth="2"/><path d="M2 15h16" strokeWidth="3"/></svg><select aria-label="Espessura da linha" value={selected.line_width} onChange={event => change({ line_width: Number(event.target.value) })}>{[0.5,1,2,3,4,5,6].map(width => <option key={width} value={width}>{width === 0.5 ? '0,5' : width} px</option>)}</select></label>
@@ -224,7 +243,7 @@ export default function App() {
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
-      <BtcChart selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={(change) => updateLayout(current => ({ drawings: change(current.drawings) }))} />
+      <BtcChart selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
       <div className="status-indicators" aria-label="Status das conexões">
       <span tabIndex={0} className={`connection ${connection}`} title={`${connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'} — ${connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6m0 12h18M6 14l4-4 3 3 6-7"/></svg><span className="status-text">{connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'}</span></span>
       </div>

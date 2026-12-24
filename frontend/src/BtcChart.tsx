@@ -6,7 +6,7 @@ const priceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0
 
 type Anchor = { time: number; price: number };
 type Projection = { id: string; tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
-type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void };
+type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void; historyAction?: number };
 
 function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeScale']>, candles: CandlestickData<UTCTimestamp>[], time: number): number | null {
   if (candles.length < 2) return null;
@@ -21,7 +21,7 @@ function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeSc
   return next === null ? null : x + fraction * (next - x);
 }
 
-export default function BtcChart({ data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, onSelect }: Props) {
+export default function BtcChart({ data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, onSelect, historyAction }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const toolRef = useRef(drawingTool);
   const completeRef = useRef(onDrawingComplete);
@@ -40,6 +40,7 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
   completeRef.current = onDrawingComplete;
   dataForDrawings.current = data;
   useEffect(() => { draft.current = null; setPreview(null); createGesture.current = null; }, [drawingTool]);
+  useEffect(() => { draft.current = null; setPreview(null); createGesture.current = null; gesture.current = null; movingRef.current = null; setMoving(null); }, [historyAction]);
   useEffect(() => {
     const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') { draft.current = null; setPreview(null); movingRef.current = null; setMoving(null); gesture.current = null; createGesture.current = null; if (toolRef.current) completeRef.current(); else onSelect(null); } };
     window.addEventListener('keydown', cancel);
