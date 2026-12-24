@@ -8,6 +8,19 @@ type Anchor = { time: number; price: number };
 type Projection = { id: string; tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
 type Props = { data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void };
 
+function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeScale']>, candles: CandlestickData<UTCTimestamp>[], time: number): number | null {
+  if (candles.length < 2) return null;
+  let low = 0, high = candles.length - 1;
+  while (low < high) { const mid = Math.floor((low + high) / 2); if (candles[mid].time < time) low = mid + 1; else high = mid; }
+  const right = Math.max(1, low), left = right - 1;
+  const logical = left + (time - candles[left].time) / (candles[right].time - candles[left].time);
+  const index = Math.floor(logical), fraction = logical - index;
+  const x = scale.logicalToCoordinate(index as import('lightweight-charts').Logical);
+  if (x === null || fraction === 0) return x;
+  const next = scale.logicalToCoordinate((index + 1) as import('lightweight-charts').Logical);
+  return next === null ? null : x + fraction * (next - x);
+}
+
 export default function BtcChart({ data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, onSelect }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const toolRef = useRef(drawingTool);
@@ -76,19 +89,11 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     let previousProjection = '';
     const project = () => {
       const candles = dataForDrawings.current;
-      const timeCoordinate = (time: number) => {
-        if (candles.length < 2) return null;
-        let low = 0, high = candles.length - 1;
-        while (low < high) { const mid = Math.floor((low + high) / 2); if (candles[mid].time < time) low = mid + 1; else high = mid; }
-        const right = Math.max(1, low), left = right - 1;
-        const logical = left + (time - candles[left].time) / (candles[right].time - candles[left].time);
-        return chart.timeScale().logicalToCoordinate(logical as import('lightweight-charts').Logical);
-      };
       const next: Projection[] = [];
       if (candles.length > 1) {
         const { width, height } = chart.paneSize();
         for (const item of drawingsRef.current) {
-          const x1 = timeCoordinate(item.first.time), x2 = timeCoordinate(item.second.time);
+          const x1 = timeCoordinate(chart.timeScale(), candles, item.first.time), x2 = timeCoordinate(chart.timeScale(), candles, item.second.time);
           const y1 = series.priceToCoordinate(item.first.price), y2 = series.priceToCoordinate(item.second.price);
           if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
           next.push({ id: item.id, tool: item.tool, x1, y1, x2, y2, width, height, change: item.first.price ? (item.second.price / item.first.price - 1) * 100 : null });
@@ -190,11 +195,7 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
     const candles = dataForDrawings.current; if (candles.length < 2) return;
     const scale = chart.timeScale();
     const shift = (anchor: Anchor, dx: number, dy: number): Anchor | null => {
-      let low = 0, high = candles.length - 1;
-      while (low < high) { const mid = Math.floor((low + high) / 2); if (candles[mid].time < anchor.time) low = mid + 1; else high = mid; }
-      const right = Math.max(1, low), left = right - 1;
-      const logical = left + (anchor.time - candles[left].time) / (candles[right].time - candles[left].time);
-      const x = scale.logicalToCoordinate(logical as import('lightweight-charts').Logical), y = series.priceToCoordinate(anchor.price);
+      const x = timeCoordinate(scale, candles, anchor.time), y = series.priceToCoordinate(anchor.price);
       if (x === null || y === null) return null;
       const nextLogical = scale.coordinateToLogical(x + dx), price = series.coordinateToPrice(y + dy);
       if (nextLogical === null || price === null || price <= 0) return null;
@@ -220,7 +221,7 @@ export default function BtcChart({ data, resolution, timeZone, onOlder, drawingT
   const temporary = moving ?? preview;
   if (temporary && chartRef.current && seriesRef.current && data.length > 1) {
     const scale = chartRef.current.timeScale();
-    const x = (time: number) => { let low = 0, high = data.length - 1; while (low < high) { const mid = Math.floor((low + high) / 2); if (data[mid].time < time) low = mid + 1; else high = mid; } const right = Math.max(1, low), left = right - 1; return scale.logicalToCoordinate((left + (time - data[left].time) / (data[right].time - data[left].time)) as import('lightweight-charts').Logical); };
+    const x = (time: number) => timeCoordinate(scale, data, time);
     const x1 = x(temporary.first.time), x2 = x(temporary.second.time), y1 = seriesRef.current.priceToCoordinate(temporary.first.price), y2 = seriesRef.current.priceToCoordinate(temporary.second.price);
     if (x1 !== null && x2 !== null && y1 !== null && y2 !== null) { const pane = chartRef.current.paneSize(); const p = { id: temporary.id, tool: temporary.tool, x1, y1, x2, y2, width: pane.width, height: pane.height, change: (temporary.second.price / temporary.first.price - 1) * 100 }; const index = projections.findIndex(item => item.id === temporary.id); if (index < 0) projections.push(p); else projections[index] = p; }
   }
