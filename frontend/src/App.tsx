@@ -17,6 +17,10 @@ const drawingColors = ['#ff0000', '#ff8000', '#ffff00', '#80ff00', '#00ff00', '#
 const grayColors = ['#000000', '#333333', '#666666', '#999999', '#cccccc', '#ffffff'];
 
 export default function App() {
+  const [selectedStrikes, setSelectedStrikes] = useState<string[]>([]);
+  const [strikesCompact, setStrikesCompact] = useState(false);
+  const strikeDetails = useRef<HTMLDetailsElement>(null);
+  const toggleStrike = (strike: string) => setSelectedStrikes(current => current.includes(strike) ? current.filter(item => item !== strike) : [...current, strike]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [lineMenuOpen, setLineMenuOpen] = useState(false);
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
@@ -188,19 +192,25 @@ export default function App() {
       <div className="identity"><strong>BTC Deribit</strong></div>
       <nav className="expiry-tabs" aria-label="Datas de vencimento">
         {['24 dez 26', '25 dez 26', '26 dez 26', '27 dez 26', '1 jan 27', '8 jan 27', '29 jan 27', '26 fev 27', '26 mar 27', '25 jun 27', '24 set 27'].map((date, index) => index === 2 ? (
-          <details key={date} className="expiry-tab expiry-tab-menu">
-            <summary>{date}</summary>
-            <div className="strike-menu" aria-label={`Strikes ilustrativos de ${date}`}>
+          <details key={date} ref={strikeDetails} className="expiry-tab expiry-tab-menu">
+            <summary onClick={event => { if (strikesCompact && strikeDetails.current?.open) { event.preventDefault(); setStrikesCompact(false); } }}>{date}</summary>
+            <div className={`strike-menu${strikesCompact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes ilustrativos de ${date}`}>
+              {strikesCompact ? <div className="strike-selection" aria-label="Strikes selecionados">
+                {selectedStrikes.map(strike => <span key={strike} className="strike-selection-item"><span aria-hidden="true">✓</span> {strike}</span>)}
+                <button type="button" className="strike-clear" aria-label="Limpar seleção de strikes" title="Limpar seleção" onClick={() => { setSelectedStrikes([]); setStrikesCompact(false); if (strikeDetails.current) strikeDetails.current.open = false; }}>×</button>
+              </div> : <>
               <table>
                 <thead><tr><th scope="col">C</th><th scope="col">Price</th><th scope="col">P</th></tr></thead>
                 <tbody>{['20.000', '30.000', '40.000', '50.000'].map(price => (
                   <tr key={price}>
-                    <td><input type="checkbox" aria-label={`Call ${price}`} /></td>
+                    <td><input type="checkbox" aria-label={`Call ${price}`} checked={selectedStrikes.includes(`Call ${price}`)} onChange={() => toggleStrike(`Call ${price}`)} /></td>
                     <td>{price}</td>
-                    <td><input type="checkbox" aria-label={`Put ${price}`} /></td>
+                    <td><input type="checkbox" aria-label={`Put ${price}`} checked={selectedStrikes.includes(`Put ${price}`)} onChange={() => toggleStrike(`Put ${price}`)} /></td>
                   </tr>
                 ))}</tbody>
               </table>
+              <div className="strike-menu-actions"><button type="button" onClick={() => { if (selectedStrikes.length) setStrikesCompact(true); else if (strikeDetails.current) strikeDetails.current.open = false; }}>OK</button></div>
+              </>}
             </div>
           </details>
         ) : <span key={date} className="expiry-tab">{date}</span>)}
