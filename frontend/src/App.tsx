@@ -168,7 +168,7 @@ export default function App() {
     <header>
       <div className="identity"><strong>BTC Deribit</strong></div>
       <nav className="expiry-tabs" aria-label="Datas de vencimento">
-        {['24 dez', '25 dez', '26 dez', '27 dez', '1 jan', '8 jan', '29 jan', '26 fev', '26 mar', '25 jun', '24 set'].map(date => <span key={date} className="expiry-tab">{date}</span>)}
+        {['24 dez 26', '25 dez 26', '26 dez 26', '27 dez 26', '1 jan 27', '8 jan 27', '29 jan 27', '26 fev 27', '26 mar 27', '25 jun 27', '24 set 27'].map(date => <span key={date} className="expiry-tab">{date}</span>)}
       </nav>
       {layoutMessage && <span className="layout-status" role="status">{layoutMessage}</span>}
       <OptionsPanel />
