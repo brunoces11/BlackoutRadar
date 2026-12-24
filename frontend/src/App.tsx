@@ -168,7 +168,23 @@ export default function App() {
     <header>
       <div className="identity"><strong>BTC Deribit</strong></div>
       <nav className="expiry-tabs" aria-label="Datas de vencimento">
-        {['24 dez 26', '25 dez 26', '26 dez 26', '27 dez 26', '1 jan 27', '8 jan 27', '29 jan 27', '26 fev 27', '26 mar 27', '25 jun 27', '24 set 27'].map(date => <span key={date} className="expiry-tab">{date}</span>)}
+        {['24 dez 26', '25 dez 26', '26 dez 26', '27 dez 26', '1 jan 27', '8 jan 27', '29 jan 27', '26 fev 27', '26 mar 27', '25 jun 27', '24 set 27'].map((date, index) => index === 2 ? (
+          <details key={date} className="expiry-tab expiry-tab-menu">
+            <summary>{date}</summary>
+            <div className="strike-menu" aria-label={`Strikes ilustrativos de ${date}`}>
+              <table>
+                <thead><tr><th scope="col">C</th><th scope="col">Price</th><th scope="col">P</th></tr></thead>
+                <tbody>{['20.000', '30.000', '40.000', '50.000'].map(price => (
+                  <tr key={price}>
+                    <td><input type="checkbox" aria-label={`Call ${price}`} /></td>
+                    <td>{price}</td>
+                    <td><input type="checkbox" aria-label={`Put ${price}`} /></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </details>
+        ) : <span key={date} className="expiry-tab">{date}</span>)}
       </nav>
       {layoutMessage && <span className="layout-status" role="status">{layoutMessage}</span>}
       <OptionsPanel />

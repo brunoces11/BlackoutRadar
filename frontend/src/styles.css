@@ -3,6 +3,21 @@
 .expiry-tabs { display: flex; align-items: stretch; gap: 8px; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
 .expiry-tabs::-webkit-scrollbar { display: none; }
 .expiry-tab { display: flex; align-items: center; align-self: flex-end; flex: 0 0 auto; height: calc(100% - 11px); padding: 0 10px; color: #96a3b2; font-size: 11px; background: #17212e; border: 1px solid #263647; border-bottom: 0; border-radius: 4px 4px 0 0; white-space: nowrap; }
+.expiry-tab-menu { display: block; padding: 0; }
+.expiry-tab-menu > summary { display: flex; align-items: center; height: 100%; padding: 0 10px; cursor: pointer; list-style: none; }
+.expiry-tab-menu > summary::-webkit-details-marker { display: none; }
+.expiry-tab-menu > summary:focus-visible { outline: 2px solid #7db5ff; outline-offset: -2px; }
+.expiry-tab-menu[open] { color: #e4ebf3; background: #223244; }
+.strike-menu { position: fixed; top: 32.4px; z-index: 10; width: 148px; overflow: hidden; color: #dbe3ed; background: #17212e; border: 1px solid #36475a; border-radius: 0 4px 4px 4px; box-shadow: 0 6px 18px #0008; }
+.strike-menu table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; font-size: 11px; }
+.strike-menu th, .strike-menu td { height: 25px; padding: 2px 3px; border-bottom: 1px solid #263647; }
+.strike-menu th { color: #aebac9; font-weight: 600; }
+.strike-menu th:first-child, .strike-menu th:last-child { width: 35px; }
+.strike-menu th + th, .strike-menu td + td { border-left: 1px solid #263647; }
+.strike-menu tbody tr:last-child td { border-bottom: 0; }
+.strike-menu input { appearance: none; display: inline-grid; place-content: center; width: 13px; height: 13px; margin: 0; vertical-align: middle; background: #0c1016; border: 1px solid #657487; border-radius: 2px; cursor: pointer; }
+.strike-menu input:checked::after { content: ''; width: 4px; height: 7px; border: solid #40d693; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
+.strike-menu input:focus-visible { outline: 2px solid #7db5ff; outline-offset: 2px; }
 .options-overlay { position: fixed; inset: 0; z-index: 50; background: #000b; display: flex; align-items: center; justify-content: center; }
 .options-panel { width: min(1400px, 96vw); height: min(900px, 94vh); background: #101923; border: 1px solid #36475a; border-radius: 8px; display: flex; flex-direction: column; }
 .options-panel > header { display: flex; justify-content: space-between; height: 48px; flex: 0 0 48px; }

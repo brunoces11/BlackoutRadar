@@ -80,6 +80,16 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(requests[0].resolution, '1D');
   assert.equal(batches.at(-1).at(-1).time, daily);
   assert.equal(window.document.querySelector('.identity strong').textContent, 'BTC Deribit');
+  const expiryMenu = window.document.querySelector('.expiry-tabs details');
+  assert.equal(expiryMenu.querySelector('summary').textContent, '26 dez 26');
+  assert.deepEqual([...expiryMenu.querySelectorAll('th')].map(item => item.textContent), ['C', 'Price', 'P']);
+  assert.equal(expiryMenu.querySelectorAll('tbody tr').length, 4);
+  assert.equal(expiryMenu.querySelectorAll('input[type="checkbox"]').length, 8);
+  await act(async () => expiryMenu.querySelector('summary').click());
+  assert.equal(expiryMenu.open, true);
+  const choices = expiryMenu.querySelectorAll('input[type="checkbox"]');
+  await act(async () => { choices[0].click(); choices[1].click(); });
+  assert.equal(choices[0].checked && choices[1].checked, true);
   assert.equal(window.document.querySelector('.options-trigger'), null);
   assert.equal(window.document.querySelector('header .options-status, header .connection'), null);
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.56), '1.235');
