@@ -42,6 +42,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   const daily = Math.floor((now - 28800) / 86400) * 86400 + 28800;
   const hourly = Math.floor(now / 3600) * 3600;
   const expiry = Date.UTC(2026, 11, 26, 8);
+  const nextExpiry = Date.UTC(2026, 11, 27, 8);
   let range = { from: 0, to: 10 };
   let listener;
   globalThis.__chartTest = {
@@ -53,7 +54,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     createOptions(value) { initialChartOptions.push(value); },
   };
   globalThis.fetch = async (url, options) => {
-    if (url === '/api/opcoes/catalogo') return { ok: true, json: async () => ({ instrumentos: ['C', 'P'].map(side => ({ instrument_name: `BTC-26DEC26-20000-${side}`, expiration_timestamp: expiry, strike: 20000, option_type: side === 'C' ? 'call' : 'put', settlement_currency: 'BTC', quote_currency: 'BTC' })) }) };
+    if (url === '/api/opcoes/catalogo') return { ok: true, json: async () => ({ instrumentos: [expiry, nextExpiry].flatMap((expiration, index) => ['C', 'P'].map(side => ({ instrument_name: `BTC-${index ? '27DEC26' : '26DEC26'}-20000-${side}`, expiration_timestamp: expiration, strike: 20000, option_type: side === 'C' ? 'call' : 'put', settlement_currency: 'BTC', quote_currency: 'BTC' }))) }) };
     if (url.startsWith('/api/opcoes/resumos')) return { ok: true, json: async () => ({ resumos: ['C', 'P'].map(side => ({ instrument_name: `BTC-26DEC26-20000-${side}`, bid_price: side === 'C' ? 0.01 : 0.02, ask_price: side === 'C' ? 0.03 : 0.04, creation_timestamp: Date.now() })) }) };
     if (url.startsWith('/api/opcoes/candle?')) {
       const params = new URL(url, 'http://localhost').searchParams;
@@ -90,7 +91,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(batches.at(-1).at(-1).time, daily);
   assert.equal(window.document.querySelector('.identity strong').textContent, 'BITBOM');
   const expiryMenus = window.document.querySelectorAll('.expiry-tabs details');
-  assert.equal(expiryMenus.length, 1);
+  assert.equal(expiryMenus.length, 2);
   const expiryMenu = expiryMenus[0];
   assert.equal(expiryMenu.querySelector('summary').textContent, '26 dez 26');
   assert.deepEqual([...expiryMenu.querySelectorAll('th')].map(item => item.textContent), ['C', 'Bid', 'Ask', 'Price', 'Bid', 'Ask', 'P']);
@@ -99,6 +100,12 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(expiryMenu.querySelectorAll('input[type="checkbox"]').length, 2);
   await act(async () => expiryMenu.querySelector('summary').click());
   assert.equal(expiryMenu.open, true);
+  await act(async () => expiryMenus[1].querySelector('summary').click());
+  assert.equal(expiryMenus[1].open, true);
+  assert.equal(expiryMenu.open, false);
+  await act(async () => expiryMenu.querySelector('summary').click());
+  assert.equal(expiryMenu.open, true);
+  assert.equal(expiryMenus[1].open, false);
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 10)); });
   assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '0,01', '0,03', '20.000', '0,02', '0,04', '']);
   const choices = expiryMenu.querySelectorAll('input[type="checkbox"]');
