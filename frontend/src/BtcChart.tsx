@@ -7,7 +7,7 @@ const priceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0
 type Anchor = { time: number; price: number };
 type Projection = { id: string; tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
 type OptionPoint = { id: string; time: number; price: number; resolution: string; contracts: string[]; placement: 'above' | 'below'; candleEdge: number };
-type Props = { markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: { time: number; price: number; placement: 'above' | 'below'; candleEdge: number }) => void; data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void; historyAction?: number };
+type Props = { onDeleteOptionPoint: (id: string) => void; markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: { time: number; price: number; placement: 'above' | 'below'; candleEdge: number }) => void; data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void; historyAction?: number };
 
 function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeScale']>, candles: CandlestickData<UTCTimestamp>[], time: number): number | null {
   if (candles.length < 2) return null;
@@ -22,7 +22,7 @@ function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeSc
   return next === null ? null : x + fraction * (next - x);
 }
 
-export default function BtcChart({ markingOptions, optionPoints = [], onOptionPoint, data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, onSelect, historyAction }: Props) {
+export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPoints = [], onOptionPoint, data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, onSelect, historyAction }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const toolRef = useRef(drawingTool);
   const completeRef = useRef(onDrawingComplete);
@@ -280,11 +280,14 @@ export default function BtcChart({ markingOptions, optionPoints = [], onOptionPo
       const point = optionPoints.find(item => item.id === position.id); if (!point) return null;
       return <div className="option-point" key={point.id} style={{ left: position.x, top: position.y }}>
         <span className="option-point-dot" />
-        <div className={`option-point-box${selectedId === point.id ? ' selected' : ''}`} role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onPointerDown={event => { if (event.button === 0) { event.stopPropagation(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }} style={point.placement === 'above' ? { bottom: position.gap } : { top: position.gap }}>
-          <table aria-label="Máximas e mínimas dos contratos"><tbody>{point.contracts.map(contract => {
-            const match = / · (Call|Put) (.+)$/.exec(contract); if (!match) return null;
-            return <tr key={contract}><td>{match[1] === 'Put' ? 'P' : 'C'}</td><td>{match[2]}</td><td aria-label="Máxima indisponível"><span className="option-high" aria-hidden="true">▲</span> —</td><td aria-label="Mínima indisponível"><span className="option-low" aria-hidden="true">▼</span> —</td></tr>;
-          })}</tbody></table>
+        <div className={`option-point-box${selectedId === point.id ? ' selected' : ''}`} onPointerDown={event => { if (event.button === 0) { event.stopPropagation(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }} style={point.placement === 'above' ? { bottom: position.gap } : { top: position.gap }}>
+          <div className="option-point-content" role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }}>
+            <table aria-label="Máximas e mínimas dos contratos"><tbody>{point.contracts.map(contract => {
+              const match = / · (Call|Put) (.+)$/.exec(contract); if (!match) return null;
+              return <tr key={contract}><td>{match[1] === 'Put' ? 'P' : 'C'}</td><td>{match[2]}</td><td aria-label="Máxima indisponível"><span className="option-high" aria-hidden="true">▲</span> —</td><td aria-label="Mínima indisponível"><span className="option-low" aria-hidden="true">▼</span> —</td></tr>;
+            })}</tbody></table>
+          </div>
+          {selectedId === point.id && <button type="button" className="option-point-close" aria-label="Excluir card" title="Excluir card" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onDeleteOptionPoint(point.id); }}>×</button>}
         </div>
       </div>;
     })}

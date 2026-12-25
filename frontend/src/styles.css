@@ -130,8 +130,10 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 
 .option-point { position: absolute; z-index: 4; pointer-events: none; }
 .option-point-dot { position: absolute; width: 7px; height: 7px; transform: translate(-50%, -50%); border-radius: 50%; background: #7db5ff; }
-.option-point-box { pointer-events: auto; position: absolute; left: 0; transform: translateX(-50%); max-height: 190px; overflow: auto; border: 1px solid #526174; border-radius: 4px; color: #e4ebf3; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
-.option-point-box.selected, .option-point-box:focus-visible { outline: 2px solid #7db5ff; outline-offset: 2px; }
+.option-point-box { pointer-events: auto; position: absolute; left: 0; transform: translateX(-50%); border: 1px solid #526174; border-radius: 4px; color: #e4ebf3; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
+.option-point-box.selected, .option-point-box:has(.option-point-content:focus-visible) { outline: 2px solid #7db5ff; outline-offset: 2px; }
+.option-point-content { max-height: 190px; overflow: auto; }
+.option-point-close { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 17px; height: 17px; padding: 0; border: 1px solid #8290a1; border-radius: 50%; color: #e4ebf3; background: #17212e; font-size: 14px; line-height: 1; }
 .option-point-box table { border-collapse: collapse; }
 .option-point-box td { padding: 4px 8px; text-align: center; border-right: 1px solid #36475a; border-bottom: 1px solid #36475a; }
 .option-point-box td:last-child { border-right: 0; }
