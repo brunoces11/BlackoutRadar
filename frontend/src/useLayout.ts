@@ -2,6 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DataChanged, getLayout, putLayout, type Drawing, type Layout } from './api';
 
 const HISTORY_LIMIT = 100;
+const DRAFT_KEY = 'btc-graph:layout-draft-v1';
+type LayoutDraft = { layout: Layout; inFlight?: Layout };
+const writeDraft = (draft: LayoutDraft | null) => {
+  try {
+    if (draft) window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    else window.sessionStorage.removeItem(DRAFT_KEY);
+  } catch { /* The existing layout save remains available. */ }
+};
+const readDraft = (): LayoutDraft | null => {
+  try {
+    const draft = JSON.parse(window.sessionStorage.getItem(DRAFT_KEY) ?? 'null') as LayoutDraft | null;
+    return draft?.layout && typeof draft.layout.revision === 'number' && Array.isArray(draft.layout.drawings) ? draft : null;
+  } catch { return null; }
+};
+const sameContents = (a: Layout, b: Layout) => a.resolution === b.resolution && a.time_zone === b.time_zone && JSON.stringify(a.drawings) === JSON.stringify(b.drawings);
 
 export function useLayout() {
   const [layout, setLayout] = useState<Layout | null>(null);
@@ -11,6 +26,8 @@ export function useLayout() {
   const changed = useRef(0);
   const saved = useRef(0);
   const saving = useRef(false);
+  const inFlight = useRef<Layout | undefined>(undefined);
+  const mounted = useRef(true);
   const conflict = useRef(false);
   const drawingVersion = useRef(0);
   const flushRef = useRef<(() => Promise<void>) | null>(null);
@@ -21,10 +38,28 @@ export function useLayout() {
     const controller = new AbortController();
     getLayout(controller.signal).then(value => {
       if (controller.signal.aborted) return;
-      current.current = value;
+      const draft = readDraft();
+      let restored = value;
+      let status = '';
+      changed.current = 0;
+      saved.current = 0;
+      conflict.current = false;
+      if (draft && sameContents(draft.layout, value)) {
+        writeDraft(null);
+      } else if (draft) {
+        const compatible = draft.layout.revision === value.revision || (draft.inFlight && sameContents(draft.inFlight, value));
+        restored = compatible ? { ...draft.layout, revision: value.revision } : draft.layout;
+        changed.current = 1;
+        saved.current = 0;
+        conflict.current = !compatible;
+        status = compatible ? 'Alterações pendentes' : 'Layout alterado em outra sessão; alterações locais preservadas.';
+        writeDraft({ layout: restored });
+      }
+      current.current = restored;
       history.current = { undo: [], redo: [], group: null };
-      setLayout(value);
-      setMessage('');
+      setLayout(restored);
+      setMessage(status);
+      if (draft && !conflict.current && changed.current !== saved.current) void flushRef.current?.();
     }).catch(() => { if (!controller.signal.aborted) setMessage('Não foi possível carregar o layout.'); });
     return () => controller.abort();
   }, [attempt]);
@@ -35,6 +70,7 @@ export function useLayout() {
     if (!Object.keys(changes).length) return;
     current.current = { ...current.current, ...changes };
     changed.current += 1;
+    writeDraft({ layout: current.current, inFlight: inFlight.current });
     if (changes.drawings) {
       drawingVersion.current = changed.current;
       window.clearTimeout(drawingTimer.current);
@@ -76,25 +112,31 @@ export function useLayout() {
   }, [update]);
 
   useEffect(() => {
+    mounted.current = true;
     const flush = async () => {
-      if (!current.current || saving.current || conflict.current || changed.current === saved.current) return;
+      if (!mounted.current || !current.current || saving.current || conflict.current || changed.current === saved.current) return;
       const snapshot = current.current;
       const version = changed.current;
       saving.current = true;
+      inFlight.current = snapshot;
+      writeDraft({ layout: snapshot, inFlight: snapshot });
       setMessage('Salvando layout…');
       let succeeded = false;
       try {
         const result = await putLayout(snapshot);
-        if (!current.current) return;
+        if (!mounted.current || !current.current) return;
         current.current = { ...current.current, revision: result.revision };
         saved.current = version;
+        writeDraft(changed.current === version ? null : { layout: current.current });
         succeeded = true;
         setMessage(changed.current === version ? '' : 'Alterações pendentes');
       } catch (error) {
+        if (!mounted.current) return;
         conflict.current = error instanceof DataChanged;
         setMessage(error instanceof Error ? error.message : 'Não foi possível salvar o layout.');
       } finally {
         saving.current = false;
+        inFlight.current = undefined;
         if (succeeded && drawingVersion.current > version) void flush();
       }
     };
@@ -104,7 +146,7 @@ export function useLayout() {
       if (changed.current !== saved.current || saving.current) { event.preventDefault(); event.returnValue = ''; }
     };
     window.addEventListener('beforeunload', warn);
-    return () => { flushRef.current = null; window.clearTimeout(drawingTimer.current); window.clearInterval(timer); window.removeEventListener('beforeunload', warn); };
+    return () => { mounted.current = false; flushRef.current = null; window.clearTimeout(drawingTimer.current); window.clearInterval(timer); window.removeEventListener('beforeunload', warn); };
   }, []);
 
   return { layout, update, updateDrawings, navigateDrawings, message, retryLoad: () => { setMessage('Carregando layout…'); setAttempt(value => value + 1); } };

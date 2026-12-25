@@ -21,7 +21,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const sockets = [];
   globalThis.WebSocket = class {
-    constructor() { sockets.push(this); }
+    constructor(url) { this.url = url; sockets.push(this); }
     send() {}
     close() { this.onclose?.(); }
   };
@@ -85,19 +85,21 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   appModule.filename = import.meta.filename;
   appModule.paths = Module._nodeModulePaths(process.cwd());
   appModule._compile(bundle.outputFiles[0].text, import.meta.filename);
-  const root = createRoot(window.document.getElementById('root'));
+  let root = createRoot(window.document.getElementById('root'));
   await act(async () => { root.render(React.createElement(appModule.exports.default)); await new Promise(resolve => window.setTimeout(resolve, 20)); });
   assert.equal(requests[0].resolution, '1D');
   assert.equal(batches.at(-1).at(-1).time, daily);
   assert.equal(window.document.querySelector('.identity strong').textContent, 'BITBOM');
-  const expiryMenus = window.document.querySelectorAll('.expiry-tabs details');
+  let expiryMenus = window.document.querySelectorAll('.expiry-tabs details');
   assert.equal(expiryMenus.length, 2);
-  const expiryMenu = expiryMenus[0];
+  let expiryMenu = expiryMenus[0];
   assert.equal(expiryMenu.querySelector('summary').textContent, '26 dez 26');
   assert.deepEqual([...expiryMenu.querySelectorAll('th')].map(item => item.textContent), ['C', 'Bid', 'Ask', 'Price', 'Bid', 'Ask', 'P']);
   assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '—', '—', '20.000', '—', '—', '']);
   assert.equal(expiryMenu.querySelectorAll('tbody tr').length, 2);
   assert.equal(expiryMenu.querySelectorAll('input[type="checkbox"]').length, 3);
+  assert.equal(window.getComputedStyle(expiryMenu.querySelector('.strike-menu-table')).overflowY, 'auto');
+  assert.equal(expiryMenu.querySelector('.strike-menu-actions').parentElement, expiryMenu.querySelector('.strike-menu'));
   await act(async () => expiryMenu.querySelector('summary').click());
   assert.equal(expiryMenu.open, true);
   await act(async () => expiryMenus[1].querySelector('summary').click());
@@ -124,8 +126,17 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.match(expiryMenu.textContent, /Conexão interrompida/);
   assert.equal(window.getComputedStyle(expiryMenu.querySelector('thead .quote-bid')).color, 'rgb(64, 214, 147)');
   assert.equal(window.getComputedStyle(expiryMenu.querySelector('thead .quote-ask')).color, 'rgb(255, 107, 107)');
-  const choices = expiryMenu.querySelectorAll('input[type="checkbox"]');
+  let choices = expiryMenu.querySelectorAll('input[type="checkbox"]');
   await act(async () => { choices[0].click(); choices[1].click(); });
+  assert.equal(choices[0].checked && choices[1].checked, true);
+  await act(async () => root.unmount());
+  root = createRoot(window.document.getElementById('root'));
+  await act(async () => { root.render(React.createElement(appModule.exports.default)); await new Promise(resolve => window.setTimeout(resolve, 50)); });
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 30)); });
+  expiryMenus = window.document.querySelectorAll('.expiry-tabs details');
+  expiryMenu = expiryMenus[0];
+  choices = expiryMenu.querySelectorAll('input[type="checkbox"]');
+  assert.equal(expiryMenu.open, true);
   assert.equal(choices[0].checked && choices[1].checked, true);
   await act(async () => expiryMenu.querySelector('.strike-menu-actions button').click());
   assert.equal(expiryMenu.querySelector('table'), null);
@@ -135,10 +146,21 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => { for (let i = 0; i < 2; i++) { const event = new window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: i === 0 ? 11 : 10 }); window.document.querySelector('.option-point-input').dispatchEvent(event); } });
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 60)); });
   assert.equal(window.document.querySelectorAll('.option-point').length, 2);
-  const cards = [...window.document.querySelectorAll('.option-point-box')];
+  let cards = [...window.document.querySelectorAll('.option-point-box')];
   assert.deepEqual([...cards[0].querySelectorAll('tr')].map(row => [...row.cells].map(cell => cell.textContent.trim())), [['C', '20.000', '▲ 0,125', '▼ 0,0125'], ['P', '20.000', '▲ 0,125', '▼ 0,0125']]);
   assert.equal(optionRequests.length, 2);
   assert.ok(optionRequests.every(request => request.start === daily && request.resolution === '1D'));
+  await act(async () => root.unmount());
+  root = createRoot(window.document.getElementById('root'));
+  await act(async () => { root.render(React.createElement(appModule.exports.default)); await new Promise(resolve => window.setTimeout(resolve, 80)); });
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 80)); });
+  expiryMenus = window.document.querySelectorAll('.expiry-tabs details');
+  expiryMenu = expiryMenus[0];
+  cards = [...window.document.querySelectorAll('.option-point-box')];
+  assert.equal(expiryMenu.open, true);
+  assert.equal(expiryMenu.querySelectorAll('.strike-selection-item').length, 2);
+  assert.ok(window.document.querySelector('.option-point-input'));
+  assert.equal(cards.length, 2);
   globalThis.__chartTest.mapX = false;
   globalThis.__chartTest.logical = 1;
   assert.ok(cards[0].style.bottom);
@@ -290,8 +312,9 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => timezoneButton.click());
   await act(async () => [...window.document.querySelectorAll('dialog button')].find(button => button.textContent === 'Deribit · UTC').click());
   assert.equal(chartOptions.at(-1).timeScale.tickMarkFormatter(exampleTime, 3), '01:00');
-  await act(async () => sockets[0].onopen());
-  await act(async () => sockets[0].onmessage({ data: JSON.stringify({ method: 'subscription', params: { channel: 'chart.trades.BTC-PERPETUAL.1', data: { tick: Math.floor(now / 60) * 60000, open: 11, high: 14, low: 10, close: 13 } } }) }));
+  const chartSocket = sockets.findLast(socket => socket.url.includes('www.deribit.com'));
+  await act(async () => chartSocket.onopen());
+  await act(async () => chartSocket.onmessage({ data: JSON.stringify({ method: 'subscription', params: { channel: 'chart.trades.BTC-PERPETUAL.1', data: { tick: Math.floor(now / 60) * 60000, open: 11, high: 14, low: 10, close: 13 } } }) }));
   assert.equal(updates.at(-1).close, 13);
   assert.match(window.document.body.textContent, /Ao vivo/);
   assert.equal(window.document.querySelector('footer'), null);

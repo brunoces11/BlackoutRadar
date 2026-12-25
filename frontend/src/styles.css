@@ -8,7 +8,8 @@
 .expiry-tab-menu > summary::-webkit-details-marker { display: none; }
 .expiry-tab-menu > summary:focus-visible { outline: 2px solid #7db5ff; outline-offset: -2px; }
 .expiry-tab-menu[open] { color: #e4ebf3; background: #223244; }
-.strike-menu { position: fixed; top: 32.4px; z-index: 10; width: 440px; max-width: calc(100vw - 12px); height: calc(100vh - 32.4px); height: calc(100dvh - 32.4px); overflow: auto; overscroll-behavior: contain; color: #dbe3ed; background: #17212e; border: 1px solid #36475a; border-radius: 0 4px 4px 4px; box-shadow: 0 6px 18px #0008; }
+.strike-menu { position: fixed; top: 32.4px; z-index: 10; display: flex; flex-direction: column; width: 440px; max-width: calc(100vw - 12px); height: calc(100vh - 32.4px); height: calc(100dvh - 32.4px); overflow: hidden; color: #dbe3ed; background: #17212e; border: 1px solid #36475a; border-radius: 0 4px 4px 4px; box-shadow: 0 6px 18px #0008; }
+.strike-menu-table { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .strike-menu table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; font-size: 11px; }
 .strike-menu th, .strike-menu td { height: 25px; padding: 2px 3px; border-bottom: 1px solid #263647; }
 .strike-menu th { color: #aebac9; font-weight: 600; }
@@ -20,7 +21,7 @@
 .strike-menu input { appearance: none; display: inline-grid; place-content: center; width: 13px; height: 13px; margin: 0; vertical-align: middle; background: #0c1016; border: 1px solid #657487; border-radius: 2px; cursor: pointer; }
 .strike-menu input:checked::after { content: ''; width: 4px; height: 7px; border: solid #40d693; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
 .strike-menu input:focus-visible { outline: 2px solid #7db5ff; outline-offset: 2px; }
-.strike-menu-actions { display: flex; justify-content: flex-end; padding: 4px; border-top: 1px solid #263647; }
+.strike-menu-actions { flex: 0 0 auto; display: flex; justify-content: flex-end; padding: 4px; border-top: 1px solid #263647; }
 .strike-menu-actions button { padding: 2px 9px; color: #dbe3ed; background: #263648; font-size: 11px; }
 .strike-error, .expiry-error { padding: 5px 8px; color: #ff9b9b; font-size: 11px; }
 .strike-menu.strike-menu-compact { width: max-content; max-width: min(500px, calc(100vw - 12px)); height: auto; overflow-x: auto; overflow-y: hidden; border-radius: 0 0 7px 7px; }
