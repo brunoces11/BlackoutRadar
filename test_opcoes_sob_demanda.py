@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import opcoes_sob_demanda as opcoes
@@ -54,6 +55,26 @@ class ConsultasSobDemandaTests(unittest.TestCase):
         with patch.object(opcoes, 'publico', return_value={'status': 'ok', 'ticks': [1800000000000], 'high': [1], 'low': [2]}):
             with self.assertRaises(RuntimeError):
                 opcoes.candle_opcao(nome, 1800000000, '1H')
+
+    def test_candle_diario_usa_dia_civil_no_fuso_e_agrega_somente_aquele_dia(self):
+        nome = 'BTC-26DEC26-20000-C'
+        instante = int(datetime(2026, 12, 25, 2, 30, tzinfo=timezone.utc).timestamp())
+        inicio = int(datetime(2026, 12, 24, 3, tzinfo=timezone.utc).timestamp())
+        fim = inicio + 86400
+        resultado = {'status': 'ok', 'ticks': [inicio * 1000, (inicio + 3600) * 1000, fim * 1000],
+                     'high': [0.2, 0.5, 8.0], 'low': [0.1, 0.05, 0.01]}
+        with patch.object(opcoes, 'publico', return_value=resultado) as consultar:
+            candle = opcoes.candle_diario_opcao(nome, instante, 'America/Sao_Paulo')
+        self.assertEqual((candle['start'], candle['end'], candle['high'], candle['low']), (inicio, fim, 0.5, 0.05))
+        self.assertEqual(consultar.call_args.args[1]['resolution'], '60')
+        self.assertEqual(consultar.call_args.args[1]['start_timestamp'], inicio * 1000)
+
+    def test_candle_diario_trata_dia_sem_dados_e_fuso_invalido(self):
+        nome = 'BTC-26DEC26-20000-P'
+        with patch.object(opcoes, 'publico', return_value={'status': 'no_data'}):
+            self.assertEqual(opcoes.candle_diario_opcao(nome, 1800000000, 'UTC')['status'], 'no_data')
+        with self.assertRaises(ValueError):
+            opcoes.candle_diario_opcao(nome, 1800000000, 'desconhecido')
 
 
 if __name__ == '__main__':

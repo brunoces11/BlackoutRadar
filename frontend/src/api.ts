@@ -34,30 +34,31 @@ function pumpOptionCandleQueue() {
     void task().finally(() => { activeOptionCandleRequests -= 1; pumpOptionCandleQueue(); });
   }
 }
-export function optionCandle(instrument: string, start: number, resolution: Resolution): Promise<OptionCandle> {
-  const duration: Record<Resolution, number> = { '15M': 900, '30M': 1800, '1H': 3600, '2H': 7200, '4H': 14400, '8H': 28800, '12H': 43200, '1D': 86400, '1W': 604800 };
-  const cacheable = start + duration[resolution] <= Math.floor(Date.now() / 1000);
-  const key = `${instrument}|${resolution}|${start}`;
-  const old = cacheable ? optionCandleCache.get(key) : undefined;
+export function optionCandle(instrument: string, instant: number, timeZone: TimeZone): Promise<OptionCandle> {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(instant * 1000));
+  const key = `${instrument}|${timeZone}|${day}`;
+  const old = optionCandleCache.get(key);
   if (old) return old;
   const pending = optionCandleRequests.get(key);
   if (pending) return pending;
-  const params = new URLSearchParams({ instrumento: instrument, inicio: String(start), resolucao: resolution });
+  const params = new URLSearchParams({ instrumento: instrument, instante: String(instant), fuso: timeZone });
   const request = new Promise<OptionCandle>((resolve, reject) => {
     optionCandleQueue.push(async () => {
       try {
-        const response = await fetch(`/api/opcoes/candle?${params}`);
+        const response = await fetch(`/api/opcoes/diario?${params}`);
         if (!response.ok) throw new Error('Máxima/mínima indisponível');
         resolve(await response.json() as OptionCandle);
       } catch (error) { reject(error); }
     });
     pumpOptionCandleQueue();
-  }).catch(error => { optionCandleCache.delete(key); throw error; }).finally(() => { optionCandleRequests.delete(key); });
+  }).then(result => {
+    if (result.end <= Math.floor(Date.now() / 1000)) {
+      optionCandleCache.set(key, Promise.resolve(result));
+      if (optionCandleCache.size > 500) optionCandleCache.delete(optionCandleCache.keys().next().value!);
+    }
+    return result;
+  }).finally(() => { optionCandleRequests.delete(key); });
   optionCandleRequests.set(key, request);
-  if (cacheable) {
-    optionCandleCache.set(key, request);
-    if (optionCandleCache.size > 500) optionCandleCache.delete(optionCandleCache.keys().next().value!);
-  }
   return request;
 }
 

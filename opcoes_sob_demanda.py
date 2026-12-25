@@ -4,8 +4,10 @@ import json
 import math
 import re
 import time
+from datetime import datetime, time as hora, timedelta, timezone
 from urllib.parse import urlencode
 from urllib.request import urlopen
+from zoneinfo import ZoneInfo
 
 import websockets
 from fastapi import WebSocketDisconnect
@@ -48,6 +50,22 @@ def candle_opcao(instrumento, inicio, resolucao):
         raise ValueError('Intervalo do candle inválido')
     origem, duracao = _RESOLUCOES_CHART[resolucao]
     fim = inicio + duracao
+    return _agregar_candle_opcao(instrumento, inicio, fim, origem)
+
+
+def candle_diario_opcao(instrumento, instante, fuso):
+    """Retorna a máxima/mínima do dia civil do ponto no fuso selecionado."""
+    nome_valido(instrumento)
+    if type(instante) is not int or instante < 0 or fuso not in ('UTC', 'America/Sao_Paulo'):
+        raise ValueError('Dia ou fuso inválido')
+    zona = ZoneInfo(fuso)
+    dia = datetime.fromtimestamp(instante, timezone.utc).astimezone(zona).date()
+    inicio = int(datetime.combine(dia, hora.min, tzinfo=zona).timestamp())
+    fim = int(datetime.combine(dia + timedelta(days=1), hora.min, tzinfo=zona).timestamp())
+    return _agregar_candle_opcao(instrumento, inicio, fim, '60')
+
+
+def _agregar_candle_opcao(instrumento, inicio, fim, origem):
     dados = publico('get_tradingview_chart_data', {
         'instrument_name': instrumento, 'start_timestamp': inicio * 1000,
         'end_timestamp': fim * 1000, 'resolution': origem,

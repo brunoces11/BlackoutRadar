@@ -58,6 +58,12 @@ test('recupera layout pendente após recarregar e preserva conflitos', async () 
   assert.equal(state.layout.resolution, '2H');
   assert.equal(server.resolution, '2H');
   await act(async () => root.unmount());
+  let release;
+  globalThis.__layoutSessionTest.get = () => new Promise(resolve => { release = resolve; });
+  root = await mount();
+  assert.equal(state.layout.resolution, '2H');
+  await act(async () => release({ ...server }));
+  await act(async () => root.unmount());
   dom.window.close();
   delete globalThis.__layoutSessionTest;
 });

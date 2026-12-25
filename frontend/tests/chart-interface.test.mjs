@@ -56,10 +56,10 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   globalThis.fetch = async (url, options) => {
     if (url === '/api/opcoes/catalogo') return { ok: true, json: async () => ({ instrumentos: [...[expiry, nextExpiry].flatMap((expiration, index) => ['C', 'P'].map(side => ({ instrument_name: `BTC-${index ? '27DEC26' : '26DEC26'}-20000-${side}`, expiration_timestamp: expiration, strike: 20000, option_type: side === 'C' ? 'call' : 'put', settlement_currency: 'BTC', quote_currency: 'BTC' }))), ...['C', 'P'].map(side => ({ instrument_name: `BTC_USDC-26DEC26-20000-${side}`, expiration_timestamp: expiry, strike: 20000, option_type: side === 'C' ? 'call' : 'put', settlement_currency: 'USDC', quote_currency: 'USDC' })), { instrument_name: 'BTC_USDC-26DEC26-21000-C', expiration_timestamp: expiry, strike: 21000, option_type: 'call', settlement_currency: 'USDC', quote_currency: 'USDC' }] }) };
     if (url.startsWith('/api/opcoes/resumos')) return { ok: true, json: async () => ({ resumos: ['C', 'P'].map(side => ({ instrument_name: `BTC-26DEC26-20000-${side}`, bid_price: side === 'C' ? 0.00000001 : 0.02, ask_price: side === 'C' ? 0.03 : 0.04, creation_timestamp: Date.now() })) }) };
-    if (url.startsWith('/api/opcoes/candle?')) {
+    if (url.startsWith('/api/opcoes/diario?')) {
       const params = new URL(url, 'http://localhost').searchParams;
-      optionRequests.push({ instrument: params.get('instrumento'), start: Number(params.get('inicio')), resolution: params.get('resolucao') });
-      return { ok: true, json: async () => ({ instrument_name: params.get('instrumento'), start: Number(params.get('inicio')), end: Number(params.get('inicio')) + 86400, status: 'ok', high: 0.125, low: 0.0125 }) };
+      optionRequests.push({ instrument: params.get('instrumento'), start: Number(params.get('instante')), timeZone: params.get('fuso') });
+      return { ok: true, json: async () => ({ instrument_name: params.get('instrumento'), start: Number(params.get('instante')), end: Number(params.get('instante')) + 86400, status: 'ok', high: 0.125, low: 0.0125 }) };
     }
     if (url === '/api/monitor-opcoes/status') {
       return { ok: true, json: async () => ({ monitor: { negocios_conectado: true, cotacoes_ms: Date.now(), resumos_ausentes: 0, recuperacao: 'sequências verificadas', erro: null, historico_completo: false, autenticacao_necessaria: true, lacunas_sequencia: 0, lacunas_livros: 0 }, livros: { conectado: true, esperados: 2, validos: 2, coletado_ms: Date.now(), erro: null } }) };
@@ -161,7 +161,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   let cards = [...window.document.querySelectorAll('.option-point-box')];
   assert.deepEqual([...cards[0].querySelectorAll('tr')].map(row => [...row.cells].map(cell => cell.textContent.trim())), [['C', '20.000', '▲ 0,125', '▼ 0,0125'], ['P', '20.000', '▲ 0,125', '▼ 0,0125']]);
   assert.equal(optionRequests.length, 2);
-  assert.ok(optionRequests.every(request => request.start === daily && request.resolution === '1D'));
+  assert.ok(optionRequests.every(request => request.start === daily && request.timeZone === 'UTC'));
   await act(async () => root.unmount());
   root = createRoot(window.document.getElementById('root'));
   await act(async () => { root.render(React.createElement(appModule.exports.default)); await new Promise(resolve => window.setTimeout(resolve, 80)); });

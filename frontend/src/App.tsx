@@ -27,7 +27,7 @@ const formatOptionValue = (value: number | null | undefined, settlement: OptionI
   if (btcValue > 0 && btcValue < 0.0001) return '<0,0001';
   return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(btcValue);
 };
-type PointContract = { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null };
+type PointContract = { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null; daily_timezone?: 'UTC' | 'America/Sao_Paulo' };
 type AppOptionPoint = { id: string; time: number; price: number; resolution: string; contracts: PointContract[]; placement: 'above' | 'below'; candleEdge: number };
 type OptionSession = { selectedStrikes: Record<string, string[]>; compactDates: string[]; markingOptions: boolean; optionPoints: AppOptionPoint[]; openExpiry: string | null };
 type OptionSnapshot = { instruments: OptionInstrument[]; summaries: Record<string, OptionSummary>; btcUsdIndex: number | null };
@@ -58,7 +58,7 @@ export default function App() {
   const [selectedStrikes, setSelectedStrikes] = useState<Record<string, string[]>>(initialOptions?.selectedStrikes ?? {});
   const [compactDates, setCompactDates] = useState<string[]>(initialOptions?.compactDates ?? []);
   const [markingOptions, setMarkingOptions] = useState(initialOptions?.markingOptions ?? false);
-  const [optionPoints, setOptionPoints] = useState<AppOptionPoint[]>(initialOptions?.optionPoints ?? []);
+  const [optionPoints, setOptionPoints] = useState<AppOptionPoint[]>(() => (initialOptions?.optionPoints ?? []).map(point => ({ ...point, contracts: point.contracts.map(contract => ({ ...contract, quote_currency: contract.instrument_name.startsWith('BTC_USDC-') ? 'USDC' : 'BTC', state: contract.state === 'error' ? 'loading' : contract.state })) })));
   const [optionInstruments, setOptionInstruments] = useState<OptionInstrument[]>(initialSnapshot?.instruments ?? []);
   const [optionSummariesByName, setOptionSummariesByName] = useState<Record<string, OptionSummary>>(initialSnapshot?.summaries ?? {});
   const [btcUsdIndex, setBtcUsdIndex] = useState<number | null>(initialSnapshot?.btcUsdIndex ?? null);
@@ -68,6 +68,9 @@ export default function App() {
   const [optionSummaryError, setOptionSummaryError] = useState('');
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [openExpiry, setOpenExpiry] = useState<string | null>(initialOptions?.openExpiry ?? null);
+  const { layout, update: updateLayout, updateDrawings, navigateDrawings, message: layoutMessage, retryLoad } = useLayout();
+  const layoutReady = Boolean(layout);
+  const timeZone = layout?.time_zone ?? 'UTC';
   useLayoutEffect(() => {
     try { window.sessionStorage.setItem(optionSessionKey, JSON.stringify({ selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry })); } catch { /* Storage may be unavailable. */ }
   }, [selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry]);
@@ -131,32 +134,33 @@ export default function App() {
     return () => { active = false; window.clearTimeout(timer); socket?.close(); };
   }, [openExpiry]);
   useEffect(() => {
-    const hasOpenPoint = optionPoints.some(point => {
-      const duration: Record<string, number> = { '15M': 900, '30M': 1800, '1H': 3600, '2H': 7200, '4H': 14400, '8H': 28800, '12H': 43200, '1D': 86400, '1W': 604800 };
-      return point.time + (duration[point.resolution] ?? 0) > Math.floor(Date.now() / 1000);
-    });
+    const date = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    const today = date.format(new Date());
+    const hasOpenPoint = optionPoints.some(point => date.format(new Date(point.time * 1000)) === today || point.contracts.some(contract => contract.state === 'error'));
     if (!hasOpenPoint) return;
     const timer = window.setInterval(() => setOptionRefreshTick(value => value + 1), 15000);
     return () => window.clearInterval(timer);
-  }, [optionPoints]);
+  }, [optionPoints, timeZone]);
   useEffect(() => {
+    if (!layoutReady) return;
     let active = true;
     const refreshOpenPoints = optionRefreshTick > lastOptionRefreshTick.current;
     if (refreshOpenPoints) lastOptionRefreshTick.current = optionRefreshTick;
+    const date = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    const today = date.format(new Date());
     for (const point of optionPoints) for (const contract of point.contracts) {
-      const duration: Record<string, number> = { '15M': 900, '30M': 1800, '1H': 3600, '2H': 7200, '4H': 14400, '8H': 28800, '12H': 43200, '1D': 86400, '1W': 604800 };
-      const candleIsOpen = point.time + (duration[point.resolution] ?? 0) > Math.floor(Date.now() / 1000);
-      if (contract.state !== 'loading' && !(candleIsOpen && refreshOpenPoints)) continue;
-      void optionCandle(contract.instrument_name, point.time, point.resolution as Resolution).then(result => {
+      const dayIsOpen = date.format(new Date(point.time * 1000)) === today;
+      if (contract.state !== 'loading' && contract.daily_timezone === timeZone && !((dayIsOpen || contract.state === 'error') && refreshOpenPoints)) continue;
+      void optionCandle(contract.instrument_name, point.time, timeZone).then(result => {
         if (!active) return;
-        setOptionPoints(current => current.map(item => item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: result.status, high: result.high, low: result.low } : row) }));
+        setOptionPoints(current => current.map(item => item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: result.status, high: result.high, low: result.low, daily_timezone: timeZone } : row) }));
       }).catch(() => {
         if (!active) return;
-        setOptionPoints(current => current.map(item => item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: 'error' } : row) }));
+        setOptionPoints(current => current.map(item => item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: 'error', daily_timezone: timeZone } : row) }));
       });
     }
     return () => { active = false; };
-  }, [optionPoints, optionRefreshTick]);
+  }, [optionPoints, optionRefreshTick, timeZone, layoutReady]);
   useEffect(() => {
     const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setMarkingOptions(false); };
     window.addEventListener('keydown', cancel);
@@ -171,7 +175,6 @@ export default function App() {
   const opacityGroup = useRef<string | undefined>(undefined);
   const toolbarDrag = useRef<{ pointerId: number; x: number; y: number; offsetX: number; offsetY: number } | null>(null);
   useEffect(() => { setLineMenuOpen(false); setColorMenuOpen(false); }, [selectedId]);
-  const { layout, update: updateLayout, updateDrawings, navigateDrawings, message: layoutMessage, retryLoad } = useLayout();
   const deleteSelected = useCallback(() => {
     if (!selectedId) return;
     if (optionPoints.some(point => point.id === selectedId)) setOptionPoints(points => points.filter(point => point.id !== selectedId));
@@ -207,7 +210,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedId, deleteSelected]);
   const resolution = layout?.resolution ?? '1D';
-  const timeZone = layout?.time_zone ?? 'UTC';
   const expiryDates = [...new Set(optionInstruments.map(item => item.expiration_timestamp))].sort((a, b) => a - b);
   const timezoneDialog = useRef<HTMLDialogElement>(null);
   const [page, setPage] = useState<Page | null>(null);
@@ -377,7 +379,7 @@ export default function App() {
           </details>;
         })}
       </nav>
-      {layoutMessage && <span className="layout-status" role="status">{layoutMessage}</span>}
+      {layoutMessage && <span className="layout-status" role="status">{layoutMessage}{layoutMessage === 'Não foi possível carregar o layout.' && <button type="button" onClick={retryLoad}>Tentar novamente</button>}</span>}
       <OptionsPanel />
     </header>
     <section className="chart-area">
@@ -415,7 +417,7 @@ export default function App() {
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
-      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={(point) => { const names = compactDates.flatMap(date => selectedStrikes[date] ?? []); const contracts = names.map(name => optionInstruments.find(item => item.instrument_name === name)).filter((item): item is OptionInstrument => Boolean(item)).map(item => ({ instrument_name: item.instrument_name, option_type: item.option_type, strike: item.strike, quote_currency: item.quote_currency || item.settlement_currency, state: 'loading' as const, high: null, low: null })); if (contracts.length) setOptionPoints(current => [...current, { ...point, id: crypto.randomUUID(), resolution, contracts }]); }} selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
+      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={(point) => { const names = compactDates.flatMap(date => selectedStrikes[date] ?? []); const contracts = names.map(name => optionInstruments.find(item => item.instrument_name === name)).filter((item): item is OptionInstrument => Boolean(item)).map(item => ({ instrument_name: item.instrument_name, option_type: item.option_type, strike: item.strike, quote_currency: item.settlement_currency, state: 'loading' as const, high: null, low: null })); if (contracts.length) setOptionPoints(current => [...current, { ...point, id: crypto.randomUUID(), resolution, contracts }]); }} selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
       <div className="status-indicators" aria-label="Status das conexões">
       <span tabIndex={0} className={`connection ${connection}`} title={`${connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'} — ${connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6m0 12h18M6 14l4-4 3 3 6-7"/></svg><span className="status-text">{connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'}</span></span>
       </div>

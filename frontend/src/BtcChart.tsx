@@ -287,9 +287,10 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
         <div className={`option-point-box${selectedId === point.id ? ' selected' : ''}`} onPointerDown={event => { if (event.button === 0) { event.stopPropagation(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }} style={point.placement === 'above' ? { bottom: position.gap } : { top: position.gap }}>
           <div className="option-point-content" role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }}>
             <table aria-label="Máximas e mínimas dos contratos"><tbody>{point.contracts.map(contract => {
-              const high = contract.state === 'ok' && contract.high !== null ? optionPriceFormatter.format(contract.high) : '—';
-              const low = contract.state === 'ok' && contract.low !== null ? optionPriceFormatter.format(contract.low) : '—';
-              const status = contract.state === 'loading' ? 'Carregando' : contract.state === 'error' ? 'Dados indisponíveis' : contract.state === 'no_data' ? 'Sem negócios no candle' : `Valores em ${contract.quote_currency}`;
+              const fallback = contract.state === 'no_data' ? 's/d' : contract.state === 'error' ? 'erro' : '…';
+              const high = contract.state === 'ok' && contract.high !== null ? optionPriceFormatter.format(contract.high) : fallback;
+              const low = contract.state === 'ok' && contract.low !== null ? optionPriceFormatter.format(contract.low) : fallback;
+              const status = contract.state === 'loading' ? 'Carregando' : contract.state === 'error' ? 'Dados indisponíveis' : contract.state === 'no_data' ? 'Sem dados históricos para este dia' : `Máxima e mínima do dia em ${contract.quote_currency}`;
               return <tr key={contract.instrument_name} title={`${contract.instrument_name} · ${status}`}><td>{contract.option_type === 'put' ? 'P' : 'C'}</td><td>{priceFormatter.format(contract.strike)}</td><td aria-label={`Máxima ${high}`}><span className="option-high" aria-hidden="true">▲</span> {high}</td><td aria-label={`Mínima ${low}`}><span className="option-low" aria-hidden="true">▼</span> {low}</td></tr>;
             })}</tbody></table>
           </div>

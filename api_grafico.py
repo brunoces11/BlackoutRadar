@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from dados_grafico import CandleStore, DadosAlterados
 from layouts_grafico import Layout, LayoutConflict, load_layout, save_layout
 from tempo_real import pagina_atual
-from opcoes_sob_demanda import catalogo, resumos, negocios, candle_opcao, transmitir, transmitir_cadeia
+from opcoes_sob_demanda import catalogo, resumos, negocios, candle_opcao, candle_diario_opcao, transmitir, transmitir_cadeia
 
 app = FastAPI(title='BTC Graph')
 store = CandleStore()
@@ -69,6 +69,17 @@ def candle_opcoes(instrumento: str = Query(max_length=100), inicio: int = Query(
     try:
         return candle_opcao(instrumento, inicio, resolucao)
     except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get('/api/opcoes/diario')
+def diario_opcoes(instrumento: str = Query(max_length=100), instante: int = Query(ge=0),
+                  fuso: Literal['UTC', 'America/Sao_Paulo'] = 'UTC'):
+    try:
+        return candle_diario_opcao(instrumento, instante, fuso)
+    except (ValueError, OverflowError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (OSError, RuntimeError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

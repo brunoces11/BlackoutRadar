@@ -3,6 +3,7 @@ import { DataChanged, getLayout, putLayout, type Drawing, type Layout } from './
 
 const HISTORY_LIMIT = 100;
 const DRAFT_KEY = 'btc-graph:layout-draft-v1';
+const PREVIEW_KEY = 'btc-graph:layout-preview-v1';
 type LayoutDraft = { layout: Layout; inFlight?: Layout };
 const writeDraft = (draft: LayoutDraft | null) => {
   try {
@@ -16,10 +17,19 @@ const readDraft = (): LayoutDraft | null => {
     return draft?.layout && typeof draft.layout.revision === 'number' && Array.isArray(draft.layout.drawings) ? draft : null;
   } catch { return null; }
 };
+const readPreview = (): Layout | null => {
+  try {
+    const value = JSON.parse(window.sessionStorage.getItem(PREVIEW_KEY) ?? 'null') as Layout | null;
+    return value && typeof value.revision === 'number' && Array.isArray(value.drawings) ? value : null;
+  } catch { return null; }
+};
+const writePreview = (layout: Layout) => {
+  try { window.sessionStorage.setItem(PREVIEW_KEY, JSON.stringify(layout)); } catch { /* Storage may be unavailable. */ }
+};
 const sameContents = (a: Layout, b: Layout) => a.resolution === b.resolution && a.time_zone === b.time_zone && JSON.stringify(a.drawings) === JSON.stringify(b.drawings);
 
 export function useLayout() {
-  const [layout, setLayout] = useState<Layout | null>(null);
+  const [layout, setLayout] = useState<Layout | null>(() => readDraft()?.layout ?? readPreview());
   const [message, setMessage] = useState('Carregando layout…');
   const [attempt, setAttempt] = useState(0);
   const current = useRef<Layout | null>(null);
@@ -56,6 +66,7 @@ export function useLayout() {
         writeDraft({ layout: restored });
       }
       current.current = restored;
+      writePreview(restored);
       history.current = { undo: [], redo: [], group: null };
       setLayout(restored);
       setMessage(status);
@@ -69,6 +80,7 @@ export function useLayout() {
     const changes = typeof input === 'function' ? input(current.current) : input;
     if (!Object.keys(changes).length) return;
     current.current = { ...current.current, ...changes };
+    writePreview(current.current);
     changed.current += 1;
     writeDraft({ layout: current.current, inFlight: inFlight.current });
     if (changes.drawings) {
@@ -126,6 +138,7 @@ export function useLayout() {
         const result = await putLayout(snapshot);
         if (!mounted.current || !current.current) return;
         current.current = { ...current.current, revision: result.revision };
+        writePreview(current.current);
         saved.current = version;
         writeDraft(changed.current === version ? null : { layout: current.current });
         succeeded = true;
