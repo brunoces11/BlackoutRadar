@@ -26,6 +26,7 @@ function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeSc
 
 export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPoints = [], onOptionPoint, data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, onSelect, historyAction }: Props) {
   const container = useRef<HTMLDivElement>(null);
+  const pointBoxes = useRef(new Map<string, HTMLDivElement>());
   const [spacePan, setSpacePan] = useState(false);
   const [panDragging, setPanDragging] = useState(false);
   const panGesture = useRef<{ pointer: number; x: number; y: number; width: number; height: number; time: { from: number; to: number }; price: { from: number; to: number } } | null>(null);
@@ -42,7 +43,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
   const dataForDrawings = useRef(data);
   const [projected, setProjected] = useState<Projection[]>([]);
   const pointsRef = useRef(optionPoints);
-  const [projectedPoints, setProjectedPoints] = useState<{ id: string; x: number; y: number; gap: number }[]>([]);
+  const [projectedPoints, setProjectedPoints] = useState<{ id: string; x: number; y: number; left: number; top: number }[]>([]);
   pointsRef.current = optionPoints;
   toolRef.current = drawingTool;
   drawingsRef.current = drawings;
@@ -132,7 +133,13 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
         const x = timeCoordinate(chart.timeScale(), candles, point.time), y = series.priceToCoordinate(point.price), edge = series.priceToCoordinate(point.candleEdge);
         if (x === null || y === null || edge === null || x < 0 || x >= pane.width || y < 0 || y >= pane.height) return [];
         const gap = Math.max(5, (point.placement === 'above' ? y - edge : edge - y) + 5);
-        return [{ id: point.id, x, y, gap }];
+        const box = pointBoxes.current.get(point.id);
+        const width = box?.offsetWidth ?? 0, height = box?.offsetHeight ?? 0;
+        const margin = 10;
+        const left = Math.max(margin, Math.min(x - width / 2, pane.width - margin - width)) - x;
+        const desiredTop = point.placement === 'above' ? y - gap - height : y + gap;
+        const top = Math.max(margin, Math.min(desiredTop, pane.height - margin - height)) - y;
+        return [{ id: point.id, x, y, left, top }];
       });
       const serializedPoints = JSON.stringify(points);
       if (serializedPoints !== previousPoints) { previousPoints = serializedPoints; setProjectedPoints(points); }
@@ -303,8 +310,8 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       const point = optionPoints.find(item => item.id === position.id); if (!point) return null;
       return <div className="option-point" key={point.id} style={{ left: position.x, top: position.y }}>
         <span className="option-point-dot" />
-        <div className={`option-point-box${selectedId === point.id ? ' selected' : ''}`} onPointerDown={event => { if (event.button === 0) { event.stopPropagation(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }} style={point.placement === 'above' ? { bottom: position.gap } : { top: position.gap }}>
-          <div className="option-point-content" role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }}>
+        <div ref={element => { if (element) pointBoxes.current.set(point.id, element); else pointBoxes.current.delete(point.id); }} className={`option-point-box${selectedId === point.id ? ' selected' : ''}`} onPointerDown={event => { if (event.button === 0) { event.stopPropagation(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }} style={{ left: position.left, top: position.top, maxWidth: Math.max(0, (pane?.width ?? 0) - 20) }}>
+          <div className="option-point-content" style={{ maxHeight: Math.max(0, Math.min(190, (pane?.height ?? 0) - 22)) }} role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }}>
             <table aria-label="Máximas e mínimas dos contratos"><tbody>{point.contracts.map(contract => {
               const fallback = contract.state === 'no_data' ? 's/d' : contract.state === 'error' ? 'erro' : '…';
               const format = (value: number) => contract.quote_currency === 'BTC' ? formatBtc(value) : optionPriceFormatter.format(value);

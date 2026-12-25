@@ -13,6 +13,8 @@ import { Simulate } from 'react-dom/test-utils';
 test('interface carrega candles, troca período e solicita histórico anterior', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/', pretendToBeVisual: true });
   const { window } = dom;
+  Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return this.classList.contains('option-point-box') ? 120 : 0; } });
+  Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.classList.contains('option-point-box') ? 60 : 0; } });
   const style = window.document.createElement('style');
   style.textContent = readFileSync('src/styles.css', 'utf8');
   window.document.head.appendChild(style);
@@ -175,8 +177,12 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(cards.length, 2);
   globalThis.__chartTest.mapX = false;
   globalThis.__chartTest.logical = 1;
-  assert.ok(cards[0].style.bottom);
-  assert.ok(cards[1].style.top);
+  for (const card of cards) {
+    const x = parseFloat(card.parentElement.style.left) + parseFloat(card.style.left);
+    const y = parseFloat(card.parentElement.style.top) + parseFloat(card.style.top);
+    assert.ok(x >= 10 && x + card.offsetWidth <= 490);
+    assert.ok(y >= 10 && y + card.offsetHeight <= 290);
+  }
   assert.equal(window.document.querySelectorAll('.option-point-close').length, 0);
   await act(async () => cards[0].dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
   assert.equal(cards[0].querySelector('.option-point-content').getAttribute('aria-pressed'), 'true');
