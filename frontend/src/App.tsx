@@ -30,7 +30,16 @@ const formatOptionValue = (value: number | null | undefined, settlement: OptionI
 type PointContract = { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null };
 type AppOptionPoint = { id: string; time: number; price: number; resolution: string; contracts: PointContract[]; placement: 'above' | 'below'; candleEdge: number };
 type OptionSession = { selectedStrikes: Record<string, string[]>; compactDates: string[]; markingOptions: boolean; optionPoints: AppOptionPoint[]; openExpiry: string | null };
+type OptionSnapshot = { instruments: OptionInstrument[]; summaries: Record<string, OptionSummary>; btcUsdIndex: number | null };
 const optionSessionKey = 'btc-graph:options-session-v1';
+const optionSnapshotKey = 'btc-graph:option-quotes-v1';
+const readOptionSnapshot = (): OptionSnapshot | null => {
+  try {
+    const value = JSON.parse(window.sessionStorage.getItem(optionSnapshotKey) ?? 'null');
+    if (!value || !Array.isArray(value.instruments) || !value.summaries || typeof value.summaries !== 'object' || (value.btcUsdIndex !== null && (typeof value.btcUsdIndex !== 'number' || !Number.isFinite(value.btcUsdIndex) || value.btcUsdIndex <= 0))) return null;
+    return value as OptionSnapshot;
+  } catch { return null; }
+};
 const readOptionSession = (): OptionSession | null => {
   try {
     const value = JSON.parse(window.sessionStorage.getItem(optionSessionKey) ?? 'null');
@@ -45,13 +54,16 @@ const positionStrikeMenu = (menu: HTMLElement, summary: HTMLElement) => {
 
 export default function App() {
   const [initialOptions] = useState(readOptionSession);
+  const [initialSnapshot] = useState(readOptionSnapshot);
   const [selectedStrikes, setSelectedStrikes] = useState<Record<string, string[]>>(initialOptions?.selectedStrikes ?? {});
   const [compactDates, setCompactDates] = useState<string[]>(initialOptions?.compactDates ?? []);
   const [markingOptions, setMarkingOptions] = useState(initialOptions?.markingOptions ?? false);
   const [optionPoints, setOptionPoints] = useState<AppOptionPoint[]>(initialOptions?.optionPoints ?? []);
-  const [optionInstruments, setOptionInstruments] = useState<OptionInstrument[]>([]);
-  const [optionSummariesByName, setOptionSummariesByName] = useState<Record<string, OptionSummary>>({});
-  const [btcUsdIndex, setBtcUsdIndex] = useState<number | null>(null);
+  const [optionInstruments, setOptionInstruments] = useState<OptionInstrument[]>(initialSnapshot?.instruments ?? []);
+  const [optionSummariesByName, setOptionSummariesByName] = useState<Record<string, OptionSummary>>(initialSnapshot?.summaries ?? {});
+  const [btcUsdIndex, setBtcUsdIndex] = useState<number | null>(initialSnapshot?.btcUsdIndex ?? null);
+  const [freshOptionNames, setFreshOptionNames] = useState<Set<string>>(() => new Set());
+  const optionSnapshot = useRef<OptionSnapshot>({ instruments: optionInstruments, summaries: optionSummariesByName, btcUsdIndex });
   const [optionCatalogError, setOptionCatalogError] = useState('');
   const [optionSummaryError, setOptionSummaryError] = useState('');
   const [catalogRetry, setCatalogRetry] = useState(0);
@@ -59,6 +71,17 @@ export default function App() {
   useLayoutEffect(() => {
     try { window.sessionStorage.setItem(optionSessionKey, JSON.stringify({ selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry })); } catch { /* Storage may be unavailable. */ }
   }, [selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry]);
+  useLayoutEffect(() => { optionSnapshot.current = { instruments: optionInstruments, summaries: optionSummariesByName, btcUsdIndex }; }, [optionInstruments, optionSummariesByName, btcUsdIndex]);
+  useEffect(() => {
+    let saved: OptionSnapshot | undefined;
+    const save = () => {
+      if (saved === optionSnapshot.current) return;
+      try { window.sessionStorage.setItem(optionSnapshotKey, JSON.stringify(optionSnapshot.current)); saved = optionSnapshot.current; } catch { /* Storage may be unavailable. */ }
+    };
+    const timer = window.setInterval(save, 1000);
+    window.addEventListener('pagehide', save);
+    return () => { window.clearInterval(timer); window.removeEventListener('pagehide', save); save(); };
+  }, []);
   const [optionRefreshTick, setOptionRefreshTick] = useState(0);
   const lastOptionRefreshTick = useRef(0);
   const toggleStrike = (date: string, strike: string) => setSelectedStrikes(current => {
@@ -73,7 +96,7 @@ export default function App() {
   useEffect(() => {
     if (!openExpiry) return;
     let active = true; let socket: WebSocket | undefined; let timer: number | undefined; let attempts = 0;
-    setOptionSummariesByName({}); setBtcUsdIndex(null); setOptionSummaryError('Conectando às cotações da Deribit…');
+    setFreshOptionNames(new Set()); setOptionSummaryError('Conectando às cotações da Deribit…');
     const connect = () => {
       socket = new WebSocket(`${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/api/opcoes/cadeia-ao-vivo?vencimento=${encodeURIComponent(openExpiry)}`);
       socket.onmessage = event => {
@@ -83,6 +106,7 @@ export default function App() {
           if (message.tipo === 'conectado') { attempts = 0; setOptionSummaryError(''); }
           if (message.tipo === 'indice' && Number.isFinite(message.preco) && message.preco > 0) setBtcUsdIndex(message.preco);
           if (message.tipo === 'cotacao' && typeof message.instrument_name === 'string') {
+            setFreshOptionNames(current => current.has(message.instrument_name) ? current : new Set(current).add(message.instrument_name));
             setOptionSummariesByName(current => {
               const bid = message.bid_price ?? null, ask = message.ask_price ?? null;
               const previous = current[message.instrument_name];
@@ -98,7 +122,7 @@ export default function App() {
       socket.onerror = () => socket?.close();
       socket.onclose = () => {
         if (!active) return;
-        setOptionSummariesByName({}); setBtcUsdIndex(null);
+        setFreshOptionNames(new Set());
         setOptionSummaryError('Conexão interrompida; reconectando às cotações…');
         timer = window.setTimeout(connect, Math.min(30000, 1000 * 2 ** Math.min(attempts++, 5)));
       };
@@ -336,12 +360,14 @@ export default function App() {
                 <tbody>{strikes.map(strike => {
                   const call = bySide.get(`call:${strike}`), put = bySide.get(`put:${strike}`);
                   const callQuote = call ? optionSummariesByName[call.instrument_name] : undefined, putQuote = put ? optionSummariesByName[put.instrument_name] : undefined;
+                  const quoteClass = (side: 'bid' | 'ask', instrument: OptionInstrument | undefined, quote: OptionSummary | undefined) => `quote-${side}${instrument && quote && !freshOptionNames.has(instrument.instrument_name) ? ' quote-cached' : ''}`;
+                  const quoteTitle = (instrument: OptionInstrument | undefined, quote: OptionSummary | undefined) => instrument && quote && !freshOptionNames.has(instrument.instrument_name) ? 'Última cotação armazenada; aguardando atualização.' : undefined;
                   const price = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(strike);
                   return <tr key={strike}>
                   <td>{call && <input type="checkbox" aria-label={`Call ${price}`} checked={choices.includes(call.instrument_name)} onChange={() => toggleStrike(date, call.instrument_name)} />}</td>
-                  <td className="quote-bid">{formatOptionValue(callQuote?.bid_price, call?.settlement_currency, btcUsdIndex)}</td><td className="quote-ask">{formatOptionValue(callQuote?.ask_price, call?.settlement_currency, btcUsdIndex)}</td>
+                  <td className={quoteClass('bid', call, callQuote)} title={quoteTitle(call, callQuote)}>{formatOptionValue(callQuote?.bid_price, call?.settlement_currency, btcUsdIndex)}</td><td className={quoteClass('ask', call, callQuote)} title={quoteTitle(call, callQuote)}>{formatOptionValue(callQuote?.ask_price, call?.settlement_currency, btcUsdIndex)}</td>
                   <td>{price}</td>
-                  <td className="quote-bid">{formatOptionValue(putQuote?.bid_price, put?.settlement_currency, btcUsdIndex)}</td><td className="quote-ask">{formatOptionValue(putQuote?.ask_price, put?.settlement_currency, btcUsdIndex)}</td>
+                  <td className={quoteClass('bid', put, putQuote)} title={quoteTitle(put, putQuote)}>{formatOptionValue(putQuote?.bid_price, put?.settlement_currency, btcUsdIndex)}</td><td className={quoteClass('ask', put, putQuote)} title={quoteTitle(put, putQuote)}>{formatOptionValue(putQuote?.ask_price, put?.settlement_currency, btcUsdIndex)}</td>
                   <td>{put && <input type="checkbox" aria-label={`Put ${price}`} checked={choices.includes(put.instrument_name)} onChange={() => toggleStrike(date, put.instrument_name)} />}</td>
                 </tr>; })}</tbody>
               </table></div>
