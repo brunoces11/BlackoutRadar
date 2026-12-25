@@ -191,6 +191,7 @@ export default function BtcChart({ markingOptions, optionPoints = [], onOptionPo
     event.preventDefault(); event.stopPropagation();
     const candle = candles[index];
     const placement = price >= (candle.high + candle.low) / 2 ? 'above' : 'below';
+    onSelect(null);
     onOptionPoint({ time: candle.time, price, placement, candleEdge: placement === 'above' ? candle.high : candle.low });
   };
   const createDrawing = (tool: DrawingTool, first: Anchor, second: Anchor): Drawing => ({ id: crypto.randomUUID(), tool, first, second, color: '#7db5ff', opacity: 100, line_width: 1, line_style: 'solid' });
@@ -279,7 +280,7 @@ export default function BtcChart({ markingOptions, optionPoints = [], onOptionPo
       const point = optionPoints.find(item => item.id === position.id); if (!point) return null;
       return <div className="option-point" key={point.id} style={{ left: position.x, top: position.y }}>
         <span className="option-point-dot" />
-        <div className="option-point-box" style={point.placement === 'above' ? { bottom: position.gap } : { top: position.gap }}>
+        <div className={`option-point-box${selectedId === point.id ? ' selected' : ''}`} role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onPointerDown={event => { if (event.button === 0) { event.stopPropagation(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }} style={point.placement === 'above' ? { bottom: position.gap } : { top: position.gap }}>
           <table aria-label="Máximas e mínimas dos contratos"><tbody>{point.contracts.map(contract => {
             const match = / · (Call|Put) (.+)$/.exec(contract); if (!match) return null;
             return <tr key={contract}><td>{match[1] === 'Put' ? 'P' : 'C'}</td><td>{match[2]}</td><td aria-label="Máxima indisponível"><span className="option-high" aria-hidden="true">▲</span> —</td><td aria-label="Mínima indisponível"><span className="option-low" aria-hidden="true">▼</span> —</td></tr>;

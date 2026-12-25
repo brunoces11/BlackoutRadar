@@ -104,6 +104,14 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.deepEqual([...cards[0].querySelectorAll('tr')].map(row => [...row.cells].map(cell => cell.textContent.trim())), [['C', '20.000', '▲ —', '▼ —'], ['P', '20.000', '▲ —', '▼ —']]);
   assert.ok(cards[0].style.bottom);
   assert.ok(cards[1].style.top);
+  await act(async () => cards[0].dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
+  assert.equal(cards[0].getAttribute('aria-pressed'), 'true');
+  await act(async () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Delete', bubbles: true })));
+  assert.equal(window.document.querySelectorAll('.option-point-box').length, 1);
+  assert.equal(window.document.querySelector('.option-point-box').getAttribute('aria-pressed'), 'false');
+  await act(async () => window.document.querySelector('.option-point-box').dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
+  await act(async () => window.document.querySelector('[aria-label="Excluir card"]').click());
+  assert.equal(window.document.querySelectorAll('.option-point-box').length, 0);
   delete globalThis.__chartTest.logical;
 
   assert.deepEqual([...expiryMenu.querySelectorAll('.strike-selection-item')].map(item => item.textContent.trim()), ['✓ Call 20.000', '✓ Put 20.000']);

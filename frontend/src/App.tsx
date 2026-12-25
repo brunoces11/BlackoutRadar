@@ -42,9 +42,10 @@ export default function App() {
   const { layout, update: updateLayout, updateDrawings, navigateDrawings, message: layoutMessage, retryLoad } = useLayout();
   const deleteSelected = useCallback(() => {
     if (!selectedId) return;
-    updateDrawings(drawings => drawings.filter(item => item.id !== selectedId));
+    if (optionPoints.some(point => point.id === selectedId)) setOptionPoints(points => points.filter(point => point.id !== selectedId));
+    else updateDrawings(drawings => drawings.filter(item => item.id !== selectedId));
     setSelectedId(null);
-  }, [selectedId, updateDrawings]);
+  }, [selectedId, optionPoints, updateDrawings]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing || event.defaultPrevented || document.body.classList.contains('target-mode-enabled') || document.querySelector('dialog[open]')) return;
@@ -264,6 +265,7 @@ export default function App() {
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
+      {selectedId && optionPoints.some(point => point.id === selectedId) && <div className="drawing-settings" role="toolbar" aria-label="Configurações do card" style={{ transform: `translate(calc(-50% + ${toolbarOffset.x}px), ${toolbarOffset.y}px)` }} onPointerDown={event => event.stopPropagation()}><button type="button" aria-label="Excluir card" title="Excluir card" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button></div>}
       <BtcChart markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={(point) => { const contracts = compactDates.flatMap(date => (selectedStrikes[date] ?? []).map(strike => `${date} · ${strike}`)); if (contracts.length) setOptionPoints(current => [...current, { ...point, id: crypto.randomUUID(), resolution, contracts }]); }} selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
       <div className="status-indicators" aria-label="Status das conexões">
       <span tabIndex={0} className={`connection ${connection}`} title={`${connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'} — ${connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6m0 12h18M6 14l4-4 3 3 6-7"/></svg><span className="status-text">{connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'}</span></span>
