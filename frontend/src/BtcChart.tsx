@@ -3,10 +3,11 @@ import { CandlestickSeries, ColorType, createChart, CrosshairMode, TickMarkType,
 import type { Drawing, DrawingTool } from './api';
 
 const priceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+const optionPriceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 });
 
 type Anchor = { time: number; price: number };
 type Projection = { id: string; tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
-type OptionPoint = { id: string; time: number; price: number; resolution: string; contracts: string[]; placement: 'above' | 'below'; candleEdge: number };
+type OptionPoint = { id: string; time: number; price: number; resolution: string; contracts: { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null }[]; placement: 'above' | 'below'; candleEdge: number };
 type Props = { onDeleteOptionPoint: (id: string) => void; markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: { time: number; price: number; placement: 'above' | 'below'; candleEdge: number }) => void; data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void; historyAction?: number };
 
 function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeScale']>, candles: CandlestickData<UTCTimestamp>[], time: number): number | null {
@@ -183,14 +184,17 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     if (event.button !== 0 || !chartRef.current || !seriesRef.current || !svgRef.current) return;
     const bounds = svgRef.current.getBoundingClientRect();
     const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
-    const logical = chartRef.current.timeScale().coordinateToLogical(x), price = seriesRef.current.coordinateToPrice(y);
+    const logical = chartRef.current.timeScale().coordinateToLogical(x);
     const candles = dataForDrawings.current;
-    if (logical === null || price === null || price <= 0) return;
-    const index = Math.round(logical);
-    if (index < 0 || index >= candles.length) return;
+    if (logical === null || !Number.isFinite(logical) || !candles.length) return;
+    const index = Math.max(0, Math.min(candles.length - 1, Math.round(logical)));
     event.preventDefault(); event.stopPropagation();
     const candle = candles[index];
-    const placement = price >= (candle.high + candle.low) / 2 ? 'above' : 'below';
+    const convertedPrice = seriesRef.current.coordinateToPrice(y);
+    const price = convertedPrice !== null && Number.isFinite(convertedPrice) && convertedPrice > 0 ? convertedPrice : (candle.high + candle.low) / 2;
+    const placement = convertedPrice !== null && Number.isFinite(convertedPrice)
+      ? (convertedPrice >= (candle.high + candle.low) / 2 ? 'above' : 'below')
+      : (y <= chartRef.current.paneSize().height / 2 ? 'above' : 'below');
     onSelect(null);
     onOptionPoint({ time: candle.time, price, placement, candleEdge: placement === 'above' ? candle.high : candle.low });
   };
@@ -283,8 +287,10 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
         <div className={`option-point-box${selectedId === point.id ? ' selected' : ''}`} onPointerDown={event => { if (event.button === 0) { event.stopPropagation(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }} style={point.placement === 'above' ? { bottom: position.gap } : { top: position.gap }}>
           <div className="option-point-content" role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }}>
             <table aria-label="Máximas e mínimas dos contratos"><tbody>{point.contracts.map(contract => {
-              const match = / · (Call|Put) (.+)$/.exec(contract); if (!match) return null;
-              return <tr key={contract}><td>{match[1] === 'Put' ? 'P' : 'C'}</td><td>{match[2]}</td><td aria-label="Máxima indisponível"><span className="option-high" aria-hidden="true">▲</span> —</td><td aria-label="Mínima indisponível"><span className="option-low" aria-hidden="true">▼</span> —</td></tr>;
+              const high = contract.state === 'ok' && contract.high !== null ? optionPriceFormatter.format(contract.high) : '—';
+              const low = contract.state === 'ok' && contract.low !== null ? optionPriceFormatter.format(contract.low) : '—';
+              const status = contract.state === 'loading' ? 'Carregando' : contract.state === 'error' ? 'Dados indisponíveis' : contract.state === 'no_data' ? 'Sem negócios no candle' : `Valores em ${contract.quote_currency}`;
+              return <tr key={contract.instrument_name} title={`${contract.instrument_name} · ${status}`}><td>{contract.option_type === 'put' ? 'P' : 'C'}</td><td>{priceFormatter.format(contract.strike)}</td><td aria-label={`Máxima ${high}`}><span className="option-high" aria-hidden="true">▲</span> {high}</td><td aria-label={`Mínima ${low}`}><span className="option-low" aria-hidden="true">▼</span> {low}</td></tr>;
             })}</tbody></table>
           </div>
           {selectedId === point.id && <button type="button" className="option-point-close" aria-label="Excluir card" title="Excluir card" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onDeleteOptionPoint(point.id); }}>×</button>}

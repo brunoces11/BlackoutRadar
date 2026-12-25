@@ -34,6 +34,27 @@ class ConsultasSobDemandaTests(unittest.TestCase):
         with patch.object(opcoes, 'consultar_catalogo', return_value=itens), patch.object(opcoes, '_cache_catalogo', (0.0, None, None)):
             self.assertEqual(len(opcoes.catalogo()['instrumentos']), 4)
 
+    def test_candle_opcao_usa_ohlc_oficial_e_agrega_intervalo_de_oito_horas(self):
+        nome = 'BTC-26DEC26-20000-C'
+        inicio = 1_800_000_000
+        resultado = {'status': 'ok', 'ticks': [inicio * 1000, (inicio + 3600) * 1000, (inicio + 8 * 3600) * 1000],
+                     'high': [0.2, 0.5, 8.0], 'low': [0.1, 0.05, 0.01]}
+        with patch.object(opcoes, 'publico', return_value=resultado) as consultar:
+            candle = opcoes.candle_opcao(nome, inicio, '8H')
+        self.assertEqual(candle, {'instrument_name': nome, 'start': inicio, 'end': inicio + 28800,
+                                  'status': 'ok', 'high': 0.5, 'low': 0.05})
+        self.assertEqual(consultar.call_args.args[0], 'get_tradingview_chart_data')
+        self.assertEqual(consultar.call_args.args[1]['resolution'], '60')
+        self.assertEqual(consultar.call_args.args[1]['start_timestamp'], inicio * 1000)
+
+    def test_candle_opcao_retorna_sem_dados_e_recusa_ohlc_invalido(self):
+        nome = 'BTC-26DEC26-20000-P'
+        with patch.object(opcoes, 'publico', return_value={'status': 'no_data'}):
+            self.assertEqual(opcoes.candle_opcao(nome, 1800000000, '1D')['status'], 'no_data')
+        with patch.object(opcoes, 'publico', return_value={'status': 'ok', 'ticks': [1800000000000], 'high': [1], 'low': [2]}):
+            with self.assertRaises(RuntimeError):
+                opcoes.candle_opcao(nome, 1800000000, '1H')
+
 
 if __name__ == '__main__':
     unittest.main()

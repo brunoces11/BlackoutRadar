@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
 import BtcChart from './BtcChart';
 import OptionsPanel from './OptionsPanel';
-import { candles, localCandles, DataChanged, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
+import { candles, localCandles, DataChanged, optionCatalog, optionSummaries, optionCandle, type OptionInstrument, type OptionSummary, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
 import { mergeMinute, subscribeCandles } from './live';
 import { useLayout } from './useLayout';
 
@@ -15,16 +15,78 @@ const lineStyles: { value: Drawing['line_style']; label: string; dash?: string }
 ];
 const drawingColors = ['#ff0000', '#ff8000', '#ffff00', '#80ff00', '#00ff00', '#00ff80', '#00ffff', '#0080ff', '#0000ff', '#8000ff', '#ff00ff', '#ff0080'];
 const grayColors = ['#000000', '#333333', '#666666', '#999999', '#cccccc', '#ffffff'];
+const formatExpiry = (timestamp: number) => {
+  const parts = new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC', day: 'numeric', month: 'short', year: '2-digit' }).formatToParts(new Date(timestamp));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value ?? '';
+  return `${part('day')} ${part('month').replace('.', '')} ${part('year')}`;
+};
+const formatOptionValue = (value: number | null | undefined) => value == null ? '—' : new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(value);
+type PointContract = { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null };
+type AppOptionPoint = { id: string; time: number; price: number; resolution: string; contracts: PointContract[]; placement: 'above' | 'below'; candleEdge: number };
 
 export default function App() {
   const [selectedStrikes, setSelectedStrikes] = useState<Record<string, string[]>>({});
   const [compactDates, setCompactDates] = useState<string[]>([]);
   const [markingOptions, setMarkingOptions] = useState(false);
-  const [optionPoints, setOptionPoints] = useState<{ id: string; time: number; price: number; resolution: string; contracts: string[]; placement: 'above' | 'below'; candleEdge: number }[]>([]);
+  const [optionPoints, setOptionPoints] = useState<AppOptionPoint[]>([]);
+  const [optionInstruments, setOptionInstruments] = useState<OptionInstrument[]>([]);
+  const [optionSummariesByName, setOptionSummariesByName] = useState<Record<string, OptionSummary>>({});
+  const [optionCatalogError, setOptionCatalogError] = useState('');
+  const [optionSummaryError, setOptionSummaryError] = useState('');
+  const [catalogRetry, setCatalogRetry] = useState(0);
+  const [openExpiry, setOpenExpiry] = useState<string | null>(null);
+  const [optionRefreshTick, setOptionRefreshTick] = useState(0);
   const toggleStrike = (date: string, strike: string) => setSelectedStrikes(current => {
     const choices = current[date] ?? [];
     return { ...current, [date]: choices.includes(strike) ? choices.filter(item => item !== strike) : [...choices, strike] };
   });
+  useEffect(() => {
+    const controller = new AbortController();
+    optionCatalog(controller.signal).then(setOptionInstruments).catch(error => { if (!controller.signal.aborted) setOptionCatalogError(error instanceof Error ? error.message : String(error)); });
+    return () => controller.abort();
+  }, [catalogRetry]);
+  useEffect(() => {
+    if (!openExpiry) return;
+    let active = true; let timer: number | undefined; let controller: AbortController | undefined;
+    const refresh = async () => {
+      controller = new AbortController();
+      try {
+        const currencies = [...new Set(optionInstruments.map(item => item.settlement_currency))];
+        const batches = await Promise.all(currencies.map(currency => optionSummaries(currency, controller!.signal)));
+        if (!active) return;
+        setOptionSummariesByName(Object.fromEntries(batches.flat().map(summary => [summary.instrument_name, summary])));
+        setOptionSummaryError('');
+      } catch { if (active) setOptionSummaryError('Bid/ask indisponível; tentando atualizar.'); }
+      if (active) timer = window.setTimeout(() => { void refresh(); }, 15000);
+    };
+    if (optionInstruments.length) void refresh();
+    return () => { active = false; controller?.abort(); window.clearTimeout(timer); };
+  }, [openExpiry, optionInstruments]);
+  useEffect(() => {
+    const hasOpenPoint = optionPoints.some(point => {
+      const duration: Record<string, number> = { '15M': 900, '30M': 1800, '1H': 3600, '2H': 7200, '4H': 14400, '8H': 28800, '12H': 43200, '1D': 86400, '1W': 604800 };
+      return point.time + (duration[point.resolution] ?? 0) > Math.floor(Date.now() / 1000);
+    });
+    if (!hasOpenPoint) return;
+    const timer = window.setInterval(() => setOptionRefreshTick(value => value + 1), 15000);
+    return () => window.clearInterval(timer);
+  }, [optionPoints]);
+  useEffect(() => {
+    let active = true;
+    for (const point of optionPoints) for (const contract of point.contracts) {
+      const duration: Record<string, number> = { '15M': 900, '30M': 1800, '1H': 3600, '2H': 7200, '4H': 14400, '8H': 28800, '12H': 43200, '1D': 86400, '1W': 604800 };
+      const candleIsOpen = point.time + (duration[point.resolution] ?? 0) > Math.floor(Date.now() / 1000);
+      if (contract.state !== 'loading' && !(candleIsOpen && optionRefreshTick > 0)) continue;
+      void optionCandle(contract.instrument_name, point.time, point.resolution as Resolution).then(result => {
+        if (!active) return;
+        setOptionPoints(current => current.map(item => item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: result.status, high: result.high, low: result.low } : row) }));
+      }).catch(() => {
+        if (!active) return;
+        setOptionPoints(current => current.map(item => item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: 'error' } : row) }));
+      });
+    }
+    return () => { active = false; };
+  }, [optionPoints, optionRefreshTick]);
   useEffect(() => {
     const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setMarkingOptions(false); };
     window.addEventListener('keydown', cancel);
@@ -76,6 +138,7 @@ export default function App() {
   }, [selectedId, deleteSelected]);
   const resolution = layout?.resolution ?? '1D';
   const timeZone = layout?.time_zone ?? 'UTC';
+  const expiryDates = [...new Set(optionInstruments.map(item => item.expiration_timestamp))].sort((a, b) => a - b);
   const timezoneDialog = useRef<HTMLDialogElement>(null);
   const [page, setPage] = useState<Page | null>(null);
   const [data, setData] = useState<CandlestickData<UTCTimestamp>[]>([]);
@@ -201,25 +264,36 @@ export default function App() {
     <header>
       <div className="identity"><strong>BITBOM</strong></div>
       <nav className="expiry-tabs" aria-label="Datas de vencimento">
-        {['24 dez 26', '25 dez 26', '26 dez 26', '27 dez 26', '1 jan 27', '8 jan 27', '29 jan 27', '26 fev 27', '26 mar 27', '25 jun 27', '24 set 27'].map(date => {
-          const choices = selectedStrikes[date] ?? [];
+        {optionCatalogError && <button type="button" className="expiry-error" onClick={() => { setOptionCatalogError(''); setCatalogRetry(value => value + 1); }}>Opções indisponíveis · tentar novamente</button>}
+        {expiryDates.map(timestamp => {
+          const date = String(timestamp), label = formatExpiry(timestamp), choices = selectedStrikes[date] ?? [];
           const compact = compactDates.includes(date);
-          return <details key={date} className="expiry-tab expiry-tab-menu">
-            <summary onClick={event => { const menu = event.currentTarget.nextElementSibling; if (menu instanceof window.HTMLElement) { const width = Math.min(340, window.innerWidth - 12); menu.style.left = `${Math.max(6, Math.min(event.currentTarget.getBoundingClientRect().left, window.innerWidth - width - 6))}px`; } if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>{date}</summary>
-            <div className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes ilustrativos de ${date}`}>
+          const instruments = optionInstruments.filter(item => item.expiration_timestamp === timestamp).sort((a, b) => a.strike - b.strike || a.option_type.localeCompare(b.option_type));
+          const strikes = [...new Set(instruments.map(item => item.strike))];
+          const bySide = new Map(instruments.map(item => [`${item.option_type}:${item.strike}`, item]));
+          const displayContract = (name: string) => { const item = optionInstruments.find(candidate => candidate.instrument_name === name); return item ? `${item.option_type === 'call' ? 'Call' : 'Put'} ${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(item.strike)}` : name; };
+          return <details key={date} className="expiry-tab expiry-tab-menu" onToggle={event => setOpenExpiry(event.currentTarget.open ? date : current => current === date ? null : current)}>
+            <summary onClick={event => { const menu = event.currentTarget.nextElementSibling; if (menu instanceof window.HTMLElement) { const width = Math.min(340, window.innerWidth - 12); menu.style.left = `${Math.max(6, Math.min(event.currentTarget.getBoundingClientRect().left, window.innerWidth - width - 6))}px`; } if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>{label}</summary>
+            <div className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes de ${label}`}>
               {compact ? <div className="strike-selection" aria-label="Strikes selecionados">
-                {choices.map(strike => <span key={strike} className="strike-selection-item"><span aria-hidden="true">✓</span> {strike}</span>)}
+                {choices.map(name => <span key={name} className="strike-selection-item"><span aria-hidden="true">✓</span> {displayContract(name)}</span>)}
                 <button type="button" className="strike-clear" aria-label="Limpar seleção de strikes" title="Limpar seleção" onClick={event => { setSelectedStrikes(current => ({ ...current, [date]: [] })); setCompactDates(current => current.filter(item => item !== date)); setMarkingOptions(false); if (optionPoints.some(point => point.id === selectedId)) setSelectedId(null); setOptionPoints([]); const details = event.currentTarget.closest('details'); if (details) details.open = false; }}>×</button>
               </div> : <>
+              {optionCatalogError && <div className="strike-error" role="alert">{optionCatalogError}</div>}
+              {optionSummaryError && <div className="strike-error" role="status">{optionSummaryError}</div>}
               <table>
                 <thead><tr><th scope="col">C</th><th scope="col" aria-label="Bid da call">Bid</th><th scope="col" aria-label="Ask da call">Ask</th><th scope="col">Price</th><th scope="col" aria-label="Bid da put">Bid</th><th scope="col" aria-label="Ask da put">Ask</th><th scope="col">P</th></tr></thead>
-                <tbody>{['20.000', '30.000', '40.000', '50.000'].map(price => <tr key={price}>
-                  <td><input type="checkbox" aria-label={`Call ${price}`} checked={choices.includes(`Call ${price}`)} onChange={() => toggleStrike(date, `Call ${price}`)} /></td>
-                  <td aria-label="Bid da call indisponível">—</td><td aria-label="Ask da call indisponível">—</td>
+                <tbody>{strikes.map(strike => {
+                  const call = bySide.get(`call:${strike}`), put = bySide.get(`put:${strike}`);
+                  const callQuote = call ? optionSummariesByName[call.instrument_name] : undefined, putQuote = put ? optionSummariesByName[put.instrument_name] : undefined;
+                  const price = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(strike);
+                  return <tr key={strike}>
+                  <td>{call && <input type="checkbox" aria-label={`Call ${price}`} checked={choices.includes(call.instrument_name)} onChange={() => toggleStrike(date, call.instrument_name)} />}</td>
+                  <td>{formatOptionValue(callQuote?.bid_price)}</td><td>{formatOptionValue(callQuote?.ask_price)}</td>
                   <td>{price}</td>
-                  <td aria-label="Bid da put indisponível">—</td><td aria-label="Ask da put indisponível">—</td>
-                  <td><input type="checkbox" aria-label={`Put ${price}`} checked={choices.includes(`Put ${price}`)} onChange={() => toggleStrike(date, `Put ${price}`)} /></td>
-                </tr>)}</tbody>
+                  <td>{formatOptionValue(putQuote?.bid_price)}</td><td>{formatOptionValue(putQuote?.ask_price)}</td>
+                  <td>{put && <input type="checkbox" aria-label={`Put ${price}`} checked={choices.includes(put.instrument_name)} onChange={() => toggleStrike(date, put.instrument_name)} />}</td>
+                </tr>; })}</tbody>
               </table>
               <div className="strike-menu-actions"><button type="button" onClick={event => { if (choices.length) { setCompactDates(current => [...current.filter(item => item !== date), date]); setDrawingTool(null); setSelectedId(null); setMarkingOptions(true); } else { const details = event.currentTarget.closest('details'); if (details) details.open = false; } }}>OK</button></div>
               </>}
@@ -265,7 +339,7 @@ export default function App() {
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
-      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={(point) => { const contracts = compactDates.flatMap(date => (selectedStrikes[date] ?? []).map(strike => `${date} · ${strike}`)); if (contracts.length) setOptionPoints(current => [...current, { ...point, id: crypto.randomUUID(), resolution, contracts }]); }} selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
+      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={(point) => { const names = compactDates.flatMap(date => selectedStrikes[date] ?? []); const contracts = names.map(name => optionInstruments.find(item => item.instrument_name === name)).filter((item): item is OptionInstrument => Boolean(item)).map(item => ({ instrument_name: item.instrument_name, option_type: item.option_type, strike: item.strike, quote_currency: item.quote_currency || item.settlement_currency, state: 'loading' as const, high: null, low: null })); if (contracts.length) setOptionPoints(current => [...current, { ...point, id: crypto.randomUUID(), resolution, contracts }]); }} selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
       <div className="status-indicators" aria-label="Status das conexões">
       <span tabIndex={0} className={`connection ${connection}`} title={`${connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'} — ${connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6m0 12h18M6 14l4-4 3 3 6-7"/></svg><span className="status-text">{connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'}</span></span>
       </div>

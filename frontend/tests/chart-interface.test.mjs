@@ -27,6 +27,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   };
   Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
   const requests = [];
+  const optionRequests = [];
   const batches = [];
   const updates = [];
   const chartOptions = [];
@@ -40,6 +41,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   const now = Math.floor(Date.now() / 1000);
   const daily = Math.floor((now - 28800) / 86400) * 86400 + 28800;
   const hourly = Math.floor(now / 3600) * 3600;
+  const expiry = Date.UTC(2026, 11, 26, 8);
   let range = { from: 0, to: 10 };
   let listener;
   globalThis.__chartTest = {
@@ -51,6 +53,13 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     createOptions(value) { initialChartOptions.push(value); },
   };
   globalThis.fetch = async (url, options) => {
+    if (url === '/api/opcoes/catalogo') return { ok: true, json: async () => ({ instrumentos: ['C', 'P'].map(side => ({ instrument_name: `BTC-26DEC26-20000-${side}`, expiration_timestamp: expiry, strike: 20000, option_type: side === 'C' ? 'call' : 'put', settlement_currency: 'BTC', quote_currency: 'BTC' })) }) };
+    if (url.startsWith('/api/opcoes/resumos')) return { ok: true, json: async () => ({ resumos: ['C', 'P'].map(side => ({ instrument_name: `BTC-26DEC26-20000-${side}`, bid_price: side === 'C' ? 0.01 : 0.02, ask_price: side === 'C' ? 0.03 : 0.04, creation_timestamp: Date.now() })) }) };
+    if (url.startsWith('/api/opcoes/candle?')) {
+      const params = new URL(url, 'http://localhost').searchParams;
+      optionRequests.push({ instrument: params.get('instrumento'), start: Number(params.get('inicio')), resolution: params.get('resolucao') });
+      return { ok: true, json: async () => ({ instrument_name: params.get('instrumento'), start: Number(params.get('inicio')), end: Number(params.get('inicio')) + 86400, status: 'ok', high: 0.125, low: 0.0125 }) };
+    }
     if (url === '/api/monitor-opcoes/status') {
       return { ok: true, json: async () => ({ monitor: { negocios_conectado: true, cotacoes_ms: Date.now(), resumos_ausentes: 0, recuperacao: 'sequências verificadas', erro: null, historico_completo: false, autenticacao_necessaria: true, lacunas_sequencia: 0, lacunas_livros: 0 }, livros: { conectado: true, esperados: 2, validos: 2, coletado_ms: Date.now(), erro: null } }) };
     }
@@ -67,7 +76,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     return { ok: true, json: async () => ({ resolution, candles: [{ time: time - step, open: 10, high: 12, low: 9, close: 11 }, { time, open: 10, high: 12, low: 9, close: 11 }], version: `deribit:${resolution}:${now}`, source: 'Deribit BTC-PERPETUAL', as_of: now, first_time: time - step, last_closed_end: now, incomplete_excluded: false, next_before: before ? null : time - step }) };
   };
   globalThis.__chartTest.update = value => updates.push(value);
-  const chartModule = `export const ColorType = {Solid:'solid'}; export const CrosshairMode = {Normal:0}; export const TickMarkType = {Year:0,Month:1,DayOfMonth:2,Time:3,TimeWithSeconds:4}; export const CandlestickSeries = {}; export function createChart(element, options) { globalThis.__chartTest.createOptions(options); return {applyOptions:globalThis.__chartTest.applyOptions,subscribeClick:globalThis.__chartTest.onClick,unsubscribeClick(){},paneSize(){return {width:500,height:300}},addSeries(){return {setData:globalThis.__chartTest.setData,update:globalThis.__chartTest.update,coordinateToPrice(y){return y},priceToCoordinate(price){return price}}}, timeScale(){return {coordinateToLogical(){return globalThis.__chartTest.logical ?? 3},logicalToCoordinate(value){return value * 10},subscribeVisibleLogicalRangeChange:globalThis.__chartTest.onRange,unsubscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange:globalThis.__chartTest.getRange,setVisibleLogicalRange:globalThis.__chartTest.setRange}},remove(){}} }`;
+  const chartModule = `export const ColorType = {Solid:'solid'}; export const CrosshairMode = {Normal:0}; export const TickMarkType = {Year:0,Month:1,DayOfMonth:2,Time:3,TimeWithSeconds:4}; export const CandlestickSeries = {}; export function createChart(element, options) { globalThis.__chartTest.createOptions(options); return {applyOptions:globalThis.__chartTest.applyOptions,subscribeClick:globalThis.__chartTest.onClick,unsubscribeClick(){},paneSize(){return {width:500,height:300}},addSeries(){return {setData:globalThis.__chartTest.setData,update:globalThis.__chartTest.update,coordinateToPrice(y){return y},priceToCoordinate(price){return price}}}, timeScale(){return {coordinateToLogical(x){return globalThis.__chartTest.mapX ? Math.round(x / 10) : (globalThis.__chartTest.logical ?? 3)},logicalToCoordinate(value){return value * 10},subscribeVisibleLogicalRangeChange:globalThis.__chartTest.onRange,unsubscribeVisibleLogicalRangeChange(){},getVisibleLogicalRange:globalThis.__chartTest.getRange,setVisibleLogicalRange:globalThis.__chartTest.setRange}},remove(){}} }`;
   const bundle = await build({ entryPoints: ['src/App.tsx'], bundle: true, write: false, platform: 'node', format: 'cjs', external: ['react'], plugins: [{ name: 'chart-mock', setup(builder) { builder.onResolve({ filter: /^lightweight-charts$/ }, () => ({ path: 'chart', namespace: 'mock' })); builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: chartModule, loader: 'js' })); } }] });
   const require = createRequire(import.meta.url);
   const Module = require('node:module');
@@ -76,32 +85,39 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   appModule.paths = Module._nodeModulePaths(process.cwd());
   appModule._compile(bundle.outputFiles[0].text, import.meta.filename);
   const root = createRoot(window.document.getElementById('root'));
-  await act(async () => root.render(React.createElement(appModule.exports.default)));
+  await act(async () => { root.render(React.createElement(appModule.exports.default)); await new Promise(resolve => window.setTimeout(resolve, 20)); });
   assert.equal(requests[0].resolution, '1D');
   assert.equal(batches.at(-1).at(-1).time, daily);
   assert.equal(window.document.querySelector('.identity strong').textContent, 'BITBOM');
   const expiryMenus = window.document.querySelectorAll('.expiry-tabs details');
-  assert.equal(expiryMenus.length, 11);
-  const expiryMenu = expiryMenus[2];
+  assert.equal(expiryMenus.length, 1);
+  const expiryMenu = expiryMenus[0];
   assert.equal(expiryMenu.querySelector('summary').textContent, '26 dez 26');
   assert.deepEqual([...expiryMenu.querySelectorAll('th')].map(item => item.textContent), ['C', 'Bid', 'Ask', 'Price', 'Bid', 'Ask', 'P']);
   assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '—', '—', '20.000', '—', '—', '']);
-  assert.equal(expiryMenu.querySelectorAll('tbody tr').length, 4);
-  assert.equal(expiryMenu.querySelectorAll('input[type="checkbox"]').length, 8);
+  assert.equal(expiryMenu.querySelectorAll('tbody tr').length, 1);
+  assert.equal(expiryMenu.querySelectorAll('input[type="checkbox"]').length, 2);
   await act(async () => expiryMenu.querySelector('summary').click());
   assert.equal(expiryMenu.open, true);
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 10)); });
+  assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '0,01', '0,03', '20.000', '0,02', '0,04', '']);
   const choices = expiryMenu.querySelectorAll('input[type="checkbox"]');
   await act(async () => { choices[0].click(); choices[1].click(); });
   assert.equal(choices[0].checked && choices[1].checked, true);
   await act(async () => expiryMenu.querySelector('.strike-menu-actions button').click());
   assert.equal(expiryMenu.querySelector('table'), null);
   assert.ok(window.document.querySelector('.option-point-input'));
-  globalThis.__chartTest.logical = 1;
+  globalThis.__chartTest.logical = undefined;
+  globalThis.__chartTest.mapX = true;
   await act(async () => { for (let i = 0; i < 2; i++) { const event = new window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: i === 0 ? 11 : 10 }); window.document.querySelector('.option-point-input').dispatchEvent(event); } });
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 60)); });
   assert.equal(window.document.querySelectorAll('.option-point').length, 2);
   const cards = [...window.document.querySelectorAll('.option-point-box')];
-  assert.deepEqual([...cards[0].querySelectorAll('tr')].map(row => [...row.cells].map(cell => cell.textContent.trim())), [['C', '20.000', '▲ —', '▼ —'], ['P', '20.000', '▲ —', '▼ —']]);
+  assert.deepEqual([...cards[0].querySelectorAll('tr')].map(row => [...row.cells].map(cell => cell.textContent.trim())), [['C', '20.000', '▲ 0,125', '▼ 0,0125'], ['P', '20.000', '▲ 0,125', '▼ 0,0125']]);
+  assert.equal(optionRequests.length, 2);
+  assert.ok(optionRequests.every(request => request.start === daily && request.resolution === '1D'));
+  globalThis.__chartTest.mapX = false;
+  globalThis.__chartTest.logical = 1;
   assert.ok(cards[0].style.bottom);
   assert.ok(cards[1].style.top);
   assert.equal(window.document.querySelectorAll('.option-point-close').length, 0);
@@ -116,6 +132,15 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => window.document.querySelector('.option-point-box').dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
   await act(async () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Delete', bubbles: true })));
   assert.equal(window.document.querySelectorAll('.option-point-box').length, 0);
+  globalThis.__chartTest.mapX = true;
+  await act(async () => window.document.querySelector('.option-point-input').dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 0, clientY: 11 })));
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 60)); });
+  assert.equal(optionRequests[2].start, daily - 86400);
+  assert.equal(window.document.querySelectorAll('.option-point-box').length, 1);
+  await act(async () => window.document.querySelector('.option-point-box').dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
+  await act(async () => window.document.querySelector('[aria-label="Excluir card"]').click());
+  assert.equal(window.document.querySelectorAll('.option-point-box').length, 0);
+  globalThis.__chartTest.mapX = false;
   delete globalThis.__chartTest.logical;
 
   assert.deepEqual([...expiryMenu.querySelectorAll('.strike-selection-item')].map(item => item.textContent.trim()), ['✓ Call 20.000', '✓ Put 20.000']);
@@ -140,7 +165,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => expiryMenu.querySelector('.strike-menu-actions button').click());
   assert.equal(expiryMenu.open, false);
   await act(async () => expiryMenus[0].querySelector('summary').click());
-  assert.equal(expiryMenus[0].querySelectorAll('input[type=checkbox]').length, 8);
+  assert.equal(expiryMenus[0].querySelectorAll('input[type=checkbox]').length, 2);
   assert.equal(window.document.querySelector('.options-trigger'), null);
   assert.equal(window.document.querySelector('header .options-status, header .connection'), null);
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.56), '1.235');

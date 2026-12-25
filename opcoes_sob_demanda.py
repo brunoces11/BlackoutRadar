@@ -1,6 +1,7 @@
 """Consultas públicas de opções em memória, sem persistência de mercado."""
 import asyncio
 import json
+import math
 import re
 import time
 from urllib.parse import urlencode
@@ -23,7 +24,7 @@ def nome_valido(nome):
 
 
 def publico(metodo, parametros, *, historico=False):
-    permitidos = {'get_instrument', 'get_last_trades_by_instrument'}
+    permitidos = {'get_instrument', 'get_last_trades_by_instrument', 'get_tradingview_chart_data'}
     if metodo not in permitidos:
         raise ValueError('Método não permitido')
     host = 'history.deribit.com' if historico else 'www.deribit.com'
@@ -33,6 +34,48 @@ def publico(metodo, parametros, *, historico=False):
     if not isinstance(payload, dict) or payload.get('error') is not None or 'result' not in payload:
         raise RuntimeError('Resposta indisponível da Deribit')
     return payload['result']
+
+
+_RESOLUCOES_CHART = {'15M': ('15', 900), '30M': ('30', 1800), '1H': ('60', 3600),
+                     '2H': ('120', 7200), '4H': ('60', 14400), '8H': ('60', 28800),
+                     '12H': ('720', 43200), '1D': ('60', 86400), '1W': ('60', 604800)}
+
+
+def candle_opcao(instrumento, inicio, resolucao):
+    """Retorna high/low oficiais da opção no intervalo do candle BTC selecionado."""
+    nome_valido(instrumento)
+    if resolucao not in _RESOLUCOES_CHART or type(inicio) is not int or inicio < 0:
+        raise ValueError('Intervalo do candle inválido')
+    origem, duracao = _RESOLUCOES_CHART[resolucao]
+    fim = inicio + duracao
+    dados = publico('get_tradingview_chart_data', {
+        'instrument_name': instrumento, 'start_timestamp': inicio * 1000,
+        'end_timestamp': fim * 1000, 'resolution': origem,
+    })
+    if not isinstance(dados, dict):
+        raise RuntimeError('Resposta de candle da opção inválida')
+    estado = dados.get('status')
+    if estado == 'no_data':
+        return {'instrument_name': instrumento, 'start': inicio, 'end': fim, 'status': 'no_data', 'high': None, 'low': None}
+    ticks, highs, lows = (dados.get(key) for key in ('ticks', 'high', 'low'))
+    if estado != 'ok' or not isinstance(ticks, list) or not isinstance(highs, list) or not isinstance(lows, list) or not (len(ticks) == len(highs) == len(lows)):
+        raise RuntimeError('Resposta OHLC da opção incompleta')
+    pares = []
+    for tick, high, low in zip(ticks, highs, lows):
+        if type(tick) is not int:
+            raise RuntimeError('OHLC da opção contém valores inválidos')
+        if high is None and low is None:
+            continue
+        if not isinstance(high, (int, float)) or isinstance(high, bool) or not isinstance(low, (int, float)) or isinstance(low, bool):
+            raise RuntimeError('OHLC da opção contém valores inválidos')
+        if not math.isfinite(high) or not math.isfinite(low) or low < 0 or high < low:
+            raise RuntimeError('OHLC da opção contém valores fora do intervalo')
+        if inicio * 1000 <= tick < fim * 1000:
+            pares.append((high, low))
+    if not pares:
+        return {'instrument_name': instrumento, 'start': inicio, 'end': fim, 'status': 'no_data', 'high': None, 'low': None}
+    return {'instrument_name': instrumento, 'start': inicio, 'end': fim, 'status': 'ok',
+            'high': max(item[0] for item in pares), 'low': min(item[1] for item in pares)}
 
 
 def catalogo(*, atualizar=False):
