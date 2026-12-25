@@ -54,7 +54,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     createOptions(value) { initialChartOptions.push(value); },
   };
   globalThis.fetch = async (url, options) => {
-    if (url === '/api/opcoes/catalogo') return { ok: true, json: async () => ({ instrumentos: [expiry, nextExpiry].flatMap((expiration, index) => ['C', 'P'].map(side => ({ instrument_name: `BTC-${index ? '27DEC26' : '26DEC26'}-20000-${side}`, expiration_timestamp: expiration, strike: 20000, option_type: side === 'C' ? 'call' : 'put', settlement_currency: 'BTC', quote_currency: 'BTC' }))) }) };
+    if (url === '/api/opcoes/catalogo') return { ok: true, json: async () => ({ instrumentos: [...[expiry, nextExpiry].flatMap((expiration, index) => ['C', 'P'].map(side => ({ instrument_name: `BTC-${index ? '27DEC26' : '26DEC26'}-20000-${side}`, expiration_timestamp: expiration, strike: 20000, option_type: side === 'C' ? 'call' : 'put', settlement_currency: 'BTC', quote_currency: 'BTC' }))), { instrument_name: 'BTC_USDC-26DEC26-21000-C', expiration_timestamp: expiry, strike: 21000, option_type: 'call', settlement_currency: 'USDC', quote_currency: 'USDC' }] }) };
     if (url.startsWith('/api/opcoes/resumos')) return { ok: true, json: async () => ({ resumos: ['C', 'P'].map(side => ({ instrument_name: `BTC-26DEC26-20000-${side}`, bid_price: side === 'C' ? 0.00000001 : 0.02, ask_price: side === 'C' ? 0.03 : 0.04, creation_timestamp: Date.now() })) }) };
     if (url.startsWith('/api/opcoes/candle?')) {
       const params = new URL(url, 'http://localhost').searchParams;
@@ -96,8 +96,8 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(expiryMenu.querySelector('summary').textContent, '26 dez 26');
   assert.deepEqual([...expiryMenu.querySelectorAll('th')].map(item => item.textContent), ['C', 'Bid', 'Ask', 'Price', 'Bid', 'Ask', 'P']);
   assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '—', '—', '20.000', '—', '—', '']);
-  assert.equal(expiryMenu.querySelectorAll('tbody tr').length, 1);
-  assert.equal(expiryMenu.querySelectorAll('input[type="checkbox"]').length, 2);
+  assert.equal(expiryMenu.querySelectorAll('tbody tr').length, 2);
+  assert.equal(expiryMenu.querySelectorAll('input[type="checkbox"]').length, 3);
   await act(async () => expiryMenu.querySelector('summary').click());
   assert.equal(expiryMenu.open, true);
   await act(async () => expiryMenus[1].querySelector('summary').click());
@@ -107,7 +107,16 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(expiryMenu.open, true);
   assert.equal(expiryMenus[1].open, false);
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 10)); });
-  assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '0,00000001', '0,03000000', '20.000', '0,02000000', '0,04000000', '']);
+  const optionSocket = sockets.at(-1);
+  await act(async () => {
+    optionSocket.onmessage({ data: JSON.stringify({ tipo: 'conectado' }) });
+    optionSocket.onmessage({ data: JSON.stringify({ tipo: 'indice', preco: 50000 }) });
+    optionSocket.onmessage({ data: JSON.stringify({ tipo: 'cotacao', instrument_name: 'BTC-26DEC26-20000-C', bid_price: 0.00000001, ask_price: 0.03 }) });
+    optionSocket.onmessage({ data: JSON.stringify({ tipo: 'cotacao', instrument_name: 'BTC-26DEC26-20000-P', bid_price: 0.02, ask_price: 0.04 }) });
+    optionSocket.onmessage({ data: JSON.stringify({ tipo: 'cotacao', instrument_name: 'BTC_USDC-26DEC26-21000-C', bid_price: 20000, ask_price: 25000 }) });
+  });
+  assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '<0,0001', '0,03', '20.000', '0,02', '0,04', '']);
+  assert.deepEqual([...expiryMenu.querySelectorAll('tbody tr')[1].cells].map(item => item.textContent.trim()), ['','0,4','0,5','21.000','—','—','']);
   assert.equal(window.getComputedStyle(expiryMenu.querySelector('thead .quote-bid')).color, 'rgb(64, 214, 147)');
   assert.equal(window.getComputedStyle(expiryMenu.querySelector('thead .quote-ask')).color, 'rgb(255, 107, 107)');
   const choices = expiryMenu.querySelectorAll('input[type="checkbox"]');
@@ -174,7 +183,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => expiryMenu.querySelector('.strike-menu-actions button').click());
   assert.equal(expiryMenu.open, false);
   await act(async () => expiryMenus[0].querySelector('summary').click());
-  assert.equal(expiryMenus[0].querySelectorAll('input[type=checkbox]').length, 2);
+  assert.equal(expiryMenus[0].querySelectorAll('input[type=checkbox]').length, 3);
   assert.equal(window.document.querySelector('.options-trigger'), null);
   assert.equal(window.document.querySelector('header .options-status, header .connection'), null);
   assert.equal(initialChartOptions[0].localization.priceFormatter(1234.56), '1.235');

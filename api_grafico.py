@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from dados_grafico import CandleStore, DadosAlterados
 from layouts_grafico import Layout, LayoutConflict, load_layout, save_layout
 from tempo_real import pagina_atual
-from opcoes_sob_demanda import catalogo, resumos, negocios, candle_opcao, transmitir
+from opcoes_sob_demanda import catalogo, resumos, negocios, candle_opcao, transmitir, transmitir_cadeia
 
 app = FastAPI(title='BTC Graph')
 store = CandleStore()
@@ -77,6 +77,11 @@ def candle_opcoes(instrumento: str = Query(max_length=100), inicio: int = Query(
 @app.websocket('/api/opcoes/ao-vivo')
 async def opcoes_ao_vivo(websocket: WebSocket, instrumento: str):
     await transmitir(websocket, instrumento)
+
+
+@app.websocket('/api/opcoes/cadeia-ao-vivo')
+async def cadeia_opcoes_ao_vivo(websocket: WebSocket, vencimento: int):
+    await transmitir_cadeia(websocket, vencimento)
 
 
 @app.get('/api/live-candles')

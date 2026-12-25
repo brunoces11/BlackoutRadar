@@ -185,3 +185,72 @@ async def transmitir(cliente, instrumento):
             await cliente.close(code=1011, reason='Fluxo interrompido; reconecte para atualizar o livro')
         except RuntimeError:
             pass
+
+
+async def transmitir_cadeia(cliente, vencimento):
+    """Transmite bid/ask ao vivo apenas para os contratos do vencimento aberto."""
+    origem = cliente.headers.get('origin')
+    if origem and origem not in ('http://127.0.0.1:5173', 'http://localhost:5173'):
+        await cliente.close(code=1008)
+        return
+    if not isinstance(vencimento, int) or isinstance(vencimento, bool) or vencimento < 0:
+        await cliente.close(code=1008)
+        return
+    instrumentos = [item for item in catalogo()['instrumentos'] if item['expiration_timestamp'] == vencimento]
+    nomes = [item['instrument_name'] for item in instrumentos]
+    if not nomes or len(nomes) > 499:
+        await cliente.close(code=1008)
+        return
+    canais = [f'quote.{nome}' for nome in nomes] + ['deribit_price_index.btc_usd']
+    await cliente.accept()
+    try:
+        async with websockets.connect('wss://www.deribit.com/ws/api/v2', open_timeout=15, ping_interval=20,
+                                      ping_timeout=20, max_size=1024 * 1024, max_queue=2048) as ws:
+            await ws.send(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'public/subscribe', 'params': {'channels': canais}}))
+
+            async def receber_cliente():
+                while True:
+                    await cliente.receive_text()
+
+            async def receber_deribit():
+                confirmado = False
+                while True:
+                    raw = await asyncio.wait_for(ws.recv(), timeout=15) if not confirmado else await ws.recv()
+                    msg = json.loads(raw)
+                    if msg.get('id') == 1:
+                        if msg.get('error') or set(msg.get('result', [])) != set(canais):
+                            raise RuntimeError('Assinatura de cotações incompleta')
+                        confirmado = True
+                        await cliente.send_json({'tipo': 'conectado'})
+                    elif msg.get('method') == 'subscription' and confirmado:
+                        params = msg.get('params', {})
+                        canal, dado = params.get('channel', ''), params.get('data')
+                        if canal == 'deribit_price_index.btc_usd' and isinstance(dado, dict):
+                            preco = dado.get('price')
+                            if isinstance(preco, (int, float)) and not isinstance(preco, bool) and math.isfinite(preco) and preco > 0:
+                                await asyncio.wait_for(cliente.send_json({'tipo': 'indice', 'preco': preco}), 10)
+                        elif canal.startswith('quote.') and isinstance(dado, dict):
+                            nome = canal.removeprefix('quote.')
+                            if nome in nomes:
+                                bid = dado.get('best_bid_price', dado.get('bid_price'))
+                                ask = dado.get('best_ask_price', dado.get('ask_price'))
+                                await asyncio.wait_for(cliente.send_json({'tipo': 'cotacao', 'instrument_name': nome,
+                                    'bid_price': bid if isinstance(bid, (int, float)) and not isinstance(bid, bool) and math.isfinite(bid) else None,
+                                    'ask_price': ask if isinstance(ask, (int, float)) and not isinstance(ask, bool) and math.isfinite(ask) else None}), 10)
+
+            tarefas = [asyncio.create_task(receber_cliente()), asyncio.create_task(receber_deribit())]
+            try:
+                concluidas, _ = await asyncio.wait(tarefas, return_when=asyncio.FIRST_COMPLETED)
+                for tarefa in concluidas:
+                    tarefa.result()
+            finally:
+                for tarefa in tarefas:
+                    tarefa.cancel()
+                await asyncio.gather(*tarefas, return_exceptions=True)
+    except WebSocketDisconnect:
+        return
+    except (OSError, RuntimeError, asyncio.TimeoutError, json.JSONDecodeError, websockets.exceptions.WebSocketException):
+        try:
+            await cliente.close(code=1011)
+        except Exception:
+            pass

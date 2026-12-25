@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
 import BtcChart from './BtcChart';
 import OptionsPanel from './OptionsPanel';
-import { candles, localCandles, DataChanged, optionCatalog, optionSummaries, optionCandle, type OptionInstrument, type OptionSummary, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
+import { candles, localCandles, DataChanged, optionCatalog, optionCandle, type OptionInstrument, type OptionSummary, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
 import { mergeMinute, subscribeCandles } from './live';
 import { useLayout } from './useLayout';
 
@@ -20,7 +20,13 @@ const formatExpiry = (timestamp: number) => {
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value ?? '';
   return `${part('day')} ${part('month').replace('.', '')} ${part('year')}`;
 };
-const formatOptionValue = (value: number | null | undefined) => value == null ? '—' : new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 8, maximumFractionDigits: 8 }).format(value);
+const formatOptionValue = (value: number | null | undefined, settlement: OptionInstrument['settlement_currency'] | undefined, btcUsd: number | null) => {
+  if (value == null) return '—';
+  const btcValue = settlement === 'USDC' ? (btcUsd ? value / btcUsd : null) : value;
+  if (btcValue == null) return '—';
+  if (btcValue > 0 && btcValue < 0.0001) return '<0,0001';
+  return new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 4 }).format(btcValue);
+};
 type PointContract = { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null };
 type AppOptionPoint = { id: string; time: number; price: number; resolution: string; contracts: PointContract[]; placement: 'above' | 'below'; candleEdge: number };
 
@@ -31,6 +37,7 @@ export default function App() {
   const [optionPoints, setOptionPoints] = useState<AppOptionPoint[]>([]);
   const [optionInstruments, setOptionInstruments] = useState<OptionInstrument[]>([]);
   const [optionSummariesByName, setOptionSummariesByName] = useState<Record<string, OptionSummary>>({});
+  const [btcUsdIndex, setBtcUsdIndex] = useState<number | null>(null);
   const [optionCatalogError, setOptionCatalogError] = useState('');
   const [optionSummaryError, setOptionSummaryError] = useState('');
   const [catalogRetry, setCatalogRetry] = useState(0);
@@ -48,21 +55,34 @@ export default function App() {
   }, [catalogRetry]);
   useEffect(() => {
     if (!openExpiry) return;
-    let active = true; let timer: number | undefined; let controller: AbortController | undefined;
-    const refresh = async () => {
-      controller = new AbortController();
-      try {
-        const currencies = [...new Set(optionInstruments.map(item => item.settlement_currency))];
-        const batches = await Promise.all(currencies.map(currency => optionSummaries(currency, controller!.signal)));
+    let active = true; let socket: WebSocket | undefined; let timer: number | undefined; let attempts = 0;
+    setOptionSummariesByName({}); setBtcUsdIndex(null); setOptionSummaryError('Conectando às cotações da Deribit…');
+    const connect = () => {
+      socket = new WebSocket(`${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/api/opcoes/cadeia-ao-vivo?vencimento=${encodeURIComponent(openExpiry)}`);
+      socket.onmessage = event => {
         if (!active) return;
-        setOptionSummariesByName(Object.fromEntries(batches.flat().map(summary => [summary.instrument_name, summary])));
-        setOptionSummaryError('');
-      } catch { if (active) setOptionSummaryError('Bid/ask indisponível; tentando atualizar.'); }
-      if (active) timer = window.setTimeout(() => { void refresh(); }, 15000);
+        try {
+          const message = JSON.parse(String(event.data));
+          if (message.tipo === 'conectado') { attempts = 0; setOptionSummaryError(''); }
+          if (message.tipo === 'indice' && Number.isFinite(message.preco) && message.preco > 0) setBtcUsdIndex(message.preco);
+          if (message.tipo === 'cotacao' && typeof message.instrument_name === 'string') {
+            setOptionSummariesByName(current => ({ ...current, [message.instrument_name]: {
+              instrument_name: message.instrument_name, bid_price: message.bid_price ?? null,
+              ask_price: message.ask_price ?? null, creation_timestamp: Date.now(),
+            } }));
+          }
+        } catch { socket?.close(); }
+      };
+      socket.onerror = () => socket?.close();
+      socket.onclose = () => {
+        if (!active) return;
+        setOptionSummaryError('Conexão interrompida; reconectando às cotações…');
+        timer = window.setTimeout(connect, Math.min(30000, 1000 * 2 ** Math.min(attempts++, 5)));
+      };
     };
-    if (optionInstruments.length) void refresh();
-    return () => { active = false; controller?.abort(); window.clearTimeout(timer); };
-  }, [openExpiry, optionInstruments]);
+    connect();
+    return () => { active = false; window.clearTimeout(timer); socket?.close(); };
+  }, [openExpiry]);
   useEffect(() => {
     const hasOpenPoint = optionPoints.some(point => {
       const duration: Record<string, number> = { '15M': 900, '30M': 1800, '1H': 3600, '2H': 7200, '4H': 14400, '8H': 28800, '12H': 43200, '1D': 86400, '1W': 604800 };
@@ -292,9 +312,9 @@ export default function App() {
                   const price = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(strike);
                   return <tr key={strike}>
                   <td>{call && <input type="checkbox" aria-label={`Call ${price}`} checked={choices.includes(call.instrument_name)} onChange={() => toggleStrike(date, call.instrument_name)} />}</td>
-                  <td className="quote-bid">{formatOptionValue(callQuote?.bid_price)}</td><td className="quote-ask">{formatOptionValue(callQuote?.ask_price)}</td>
+                  <td className="quote-bid">{formatOptionValue(callQuote?.bid_price, call?.settlement_currency, btcUsdIndex)}</td><td className="quote-ask">{formatOptionValue(callQuote?.ask_price, call?.settlement_currency, btcUsdIndex)}</td>
                   <td>{price}</td>
-                  <td className="quote-bid">{formatOptionValue(putQuote?.bid_price)}</td><td className="quote-ask">{formatOptionValue(putQuote?.ask_price)}</td>
+                  <td className="quote-bid">{formatOptionValue(putQuote?.bid_price, put?.settlement_currency, btcUsdIndex)}</td><td className="quote-ask">{formatOptionValue(putQuote?.ask_price, put?.settlement_currency, btcUsdIndex)}</td>
                   <td>{put && <input type="checkbox" aria-label={`Put ${price}`} checked={choices.includes(put.instrument_name)} onChange={() => toggleStrike(date, put.instrument_name)} />}</td>
                 </tr>; })}</tbody>
               </table>
