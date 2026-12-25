@@ -36,6 +36,7 @@ export default function App() {
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [openExpiry, setOpenExpiry] = useState<string | null>(null);
   const [optionRefreshTick, setOptionRefreshTick] = useState(0);
+  const lastOptionRefreshTick = useRef(0);
   const toggleStrike = (date: string, strike: string) => setSelectedStrikes(current => {
     const choices = current[date] ?? [];
     return { ...current, [date]: choices.includes(strike) ? choices.filter(item => item !== strike) : [...choices, strike] };
@@ -73,10 +74,12 @@ export default function App() {
   }, [optionPoints]);
   useEffect(() => {
     let active = true;
+    const refreshOpenPoints = optionRefreshTick > lastOptionRefreshTick.current;
+    if (refreshOpenPoints) lastOptionRefreshTick.current = optionRefreshTick;
     for (const point of optionPoints) for (const contract of point.contracts) {
       const duration: Record<string, number> = { '15M': 900, '30M': 1800, '1H': 3600, '2H': 7200, '4H': 14400, '8H': 28800, '12H': 43200, '1D': 86400, '1W': 604800 };
       const candleIsOpen = point.time + (duration[point.resolution] ?? 0) > Math.floor(Date.now() / 1000);
-      if (contract.state !== 'loading' && !(candleIsOpen && optionRefreshTick > 0)) continue;
+      if (contract.state !== 'loading' && !(candleIsOpen && refreshOpenPoints)) continue;
       void optionCandle(contract.instrument_name, point.time, point.resolution as Resolution).then(result => {
         if (!active) return;
         setOptionPoints(current => current.map(item => item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: result.status, high: result.high, low: result.low } : row) }));
