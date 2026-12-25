@@ -25,7 +25,7 @@ const formatOptionValue = (value: number | null | undefined, settlement: OptionI
   const btcValue = settlement === 'USDC' ? (btcUsd ? value / btcUsd : null) : value;
   if (btcValue == null) return '—';
   if (btcValue > 0 && btcValue < 0.0001) return '<0,0001';
-  return new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 4 }).format(btcValue);
+  return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(btcValue);
 };
 type PointContract = { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null };
 type AppOptionPoint = { id: string; time: number; price: number; resolution: string; contracts: PointContract[]; placement: 'above' | 'below'; candleEdge: number };

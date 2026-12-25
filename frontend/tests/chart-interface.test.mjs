@@ -117,8 +117,8 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     optionSocket.onmessage({ data: JSON.stringify({ tipo: 'cotacao', instrument_name: 'BTC_USDC-26DEC26-20000-P', bid_price: 40000, ask_price: 45000 }) });
     optionSocket.onmessage({ data: JSON.stringify({ tipo: 'cotacao', instrument_name: 'BTC_USDC-26DEC26-21000-C', bid_price: 20000, ask_price: 25000 }) });
   });
-  assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '<0,0001', '0,03', '20.000', '0,02', '0,04', '']);
-  assert.deepEqual([...expiryMenu.querySelectorAll('tbody tr')[1].cells].map(item => item.textContent.trim()), ['','0,4','0,5','21.000','—','—','']);
+  assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '<0,0001', '0,0300', '20.000', '0,0200', '0,0400', '']);
+  assert.deepEqual([...expiryMenu.querySelectorAll('tbody tr')[1].cells].map(item => item.textContent.trim()), ['', '0,4000', '0,5000', '21.000', '—', '—', '']);
   await act(async () => optionSocket.onclose());
   assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '—', '—', '20.000', '—', '—', '']);
   assert.match(expiryMenu.textContent, /Conexão interrompida/);
