@@ -84,7 +84,8 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(expiryMenus.length, 11);
   const expiryMenu = expiryMenus[2];
   assert.equal(expiryMenu.querySelector('summary').textContent, '26 dez 26');
-  assert.deepEqual([...expiryMenu.querySelectorAll('th')].map(item => item.textContent), ['C', 'Price', 'P']);
+  assert.deepEqual([...expiryMenu.querySelectorAll('th')].map(item => item.textContent), ['C', 'Bid', 'Ask', 'Price', 'Bid', 'Ask', 'P']);
+  assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '—', '—', '20.000', '—', '—', '']);
   assert.equal(expiryMenu.querySelectorAll('tbody tr').length, 4);
   assert.equal(expiryMenu.querySelectorAll('input[type="checkbox"]').length, 8);
   await act(async () => expiryMenu.querySelector('summary').click());

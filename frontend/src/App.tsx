@@ -204,17 +204,19 @@ export default function App() {
           const choices = selectedStrikes[date] ?? [];
           const compact = compactDates.includes(date);
           return <details key={date} className="expiry-tab expiry-tab-menu">
-            <summary onClick={event => { if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>{date}</summary>
+            <summary onClick={event => { const menu = event.currentTarget.nextElementSibling; if (menu instanceof window.HTMLElement) { const width = Math.min(340, window.innerWidth - 12); menu.style.left = `${Math.max(6, Math.min(event.currentTarget.getBoundingClientRect().left, window.innerWidth - width - 6))}px`; } if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>{date}</summary>
             <div className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes ilustrativos de ${date}`}>
               {compact ? <div className="strike-selection" aria-label="Strikes selecionados">
                 {choices.map(strike => <span key={strike} className="strike-selection-item"><span aria-hidden="true">✓</span> {strike}</span>)}
                 <button type="button" className="strike-clear" aria-label="Limpar seleção de strikes" title="Limpar seleção" onClick={event => { setSelectedStrikes(current => ({ ...current, [date]: [] })); setCompactDates(current => current.filter(item => item !== date)); setMarkingOptions(false); const details = event.currentTarget.closest('details'); if (details) details.open = false; }}>×</button>
               </div> : <>
               <table>
-                <thead><tr><th scope="col">C</th><th scope="col">Price</th><th scope="col">P</th></tr></thead>
+                <thead><tr><th scope="col">C</th><th scope="col" aria-label="Bid da call">Bid</th><th scope="col" aria-label="Ask da call">Ask</th><th scope="col">Price</th><th scope="col" aria-label="Bid da put">Bid</th><th scope="col" aria-label="Ask da put">Ask</th><th scope="col">P</th></tr></thead>
                 <tbody>{['20.000', '30.000', '40.000', '50.000'].map(price => <tr key={price}>
                   <td><input type="checkbox" aria-label={`Call ${price}`} checked={choices.includes(`Call ${price}`)} onChange={() => toggleStrike(date, `Call ${price}`)} /></td>
+                  <td aria-label="Bid da call indisponível">—</td><td aria-label="Ask da call indisponível">—</td>
                   <td>{price}</td>
+                  <td aria-label="Bid da put indisponível">—</td><td aria-label="Ask da put indisponível">—</td>
                   <td><input type="checkbox" aria-label={`Put ${price}`} checked={choices.includes(`Put ${price}`)} onChange={() => toggleStrike(date, `Put ${price}`)} /></td>
                 </tr>)}</tbody>
               </table>
