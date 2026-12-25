@@ -30,6 +30,38 @@ Depois, inicie a interface:
 
 O endereço esperado é `http://127.0.0.1:5173/`. Se as portas 8765 ou 5173 estiverem ocupadas, o iniciador informa o conflito sem encerrar outros processos.
 
+## Simulador de PUTs e projeção complementar
+
+O simulador local usa Python, Streamlit e pandas, conforme `requirements.txt`. A combinação Python 3.14.7, Streamlit 1.68.0 e pandas 3.1.2 foi usada nos testes. Instale as dependências e inicie a interface a partir da raiz do projeto:
+
+```powershell
+python -m pip install -r requirements.txt
+```
+**O que este código faz exatamente?**
+1. Instala as dependências da interface no ambiente Python selecionado.
+
+```powershell
+python -m streamlit run app.py
+```
+**O que este código faz exatamente?**
+1. Inicia a interface local do simulador no navegador.
+
+Preencha os parâmetros manualmente ou atualize o cadastro em memória, consulte o resumo agregado e, quando necessário, os metadados e o livro de uma PUT. A seleção exige cadastro verificado de até 24 horas e contrato ativo e não vencido. A profundidade só é utilizável quando os dados são recentes e metadados e livro indicam estado `open`. A ação **Aplicar dados observados** copia os campos disponíveis de índice, IV e tamanho; para contratos de 1 BTC também preenche mínimo e incremento a partir de `min_trade_amount`, conforme a [documentação da Deribit](https://docs.deribit.com/api-reference/market-data/public-get_instrument). O motor aceita somente contratos de 1 BTC. Informe o forward separadamente: o underlying informado pela API precisa ter sua convenção confirmada. A observação tem horário de origem e coleta e deixa de ser utilizável após cinco minutos. É possível gravar a observação atual em `opcoes_btc_snapshots.csv` pelo botão específico; isso forma histórico futuro e não recupera histórico antigo. Um escritor por vez deve operar esse arquivo.
+
+Na área de projeção, selecione a resolução e use **Atualizar dados da resolução selecionada** para atualizar somente o CSV Deribit diário ou horário correspondente. A ação consulta a rede e altera esse arquivo; valida as páginas antes da substituição atômica. A atualização invalida a calibração e avaliação em memória. Para calcular as faixas e métricas, use os botões separados de calibração e avaliação. A referência usa BTC-PERPETUAL, em resolução diária para 10 dias ou horária para 240 horas; candles abertos são excluídos. Ao enviar uma faixa ao simulador, informe a diferença hipotética entre índice e perpétuo. Dados defasados não podem ser transferidos.
+
+O prêmio de entrada é informado manualmente em BTC ou USD por contrato ou estimado usando os asks e a profundidade observados; o livro não garante execução. O prêmio manual em USD é convertido em BTC pelo índice de entrada. O resultado futuro é teórico, não um bid. A IV é anual em percentual; o forward do cenário mantém a base contínua anualizada observada entre o forward e o índice, com ano de 365 dias. Os valores e retornos são mostrados em BTC e USD, com conversão pelo índice de cada instante. Informe as taxas de entrada e saída em BTC por contrato: quando ausentes, o resultado líquido é desconhecido. Impostos, câmbio e spread futuro não são modelados. No vencimento o preço informado é uma hipótese de liquidação, não o preço oficial observado.
+
+O modelo foi testado matematicamente, mas o histórico público disponível de opções não fornece uma série completa de bid, ask, IV e forward; reproduzir um mark atual não comprova previsão do prêmio futuro. Resultados de cotações independentes podem diferir por horário e convenções. A projeção é uma referência histórica do perpétuo, sem previsão direcional ou probabilidades implícitas. A avaliação usa divisões temporais fixadas e retornos não sobrepostos na avaliação; dependência serial e extremos além da amostra continuam limitações.
+
+Em uma consulta pública pontual em 06/12/2026 às 06:27:38 UTC, 12 PUTs próximas ao preço do forward apresentaram diferenças absolutas entre o mark e o cálculo teórico de 0,00000806 a 0,00008649 BTC por contrato, todas inferiores a meio tick de negociação (0,00025 BTC nessa amostra). O intervalo de preços calculado com IV variando em ±0,005 ponto percentual não incluiu o mark nesses casos; a causa específica das diferenças não foi comprovada. Meio tick é apenas uma referência prática para essa amostra: não implica que o mark seja arredondado ao tick nem estabelece uma tolerância universal. A [Deribit](https://support.deribit.com/hc/en-us/articles/31424939096093-Inverse-Options) descreve a fórmula, o cálculo do mark pelo sistema de risco e a dificuldade de mantê-lo exatamente igual ao preço teórico em todos os instantes.
+
+Exemplo reproduzível de uma segunda consulta ao [ticker público](https://docs.deribit.com/api-reference/market-data/public-ticker): `BTC-25DEC26-44000-P`, em 06/12/2026 às 06:29:27,361 UTC, com vencimento em 25/12/2026 às 08:00 UTC, strike US$ 44.000, índice US$ 43.913,43, forward US$ 43.882,86 (`BTC-25DEC26`) e IV de 93,66% ao ano. Com ano de 365 dias, o prazo é 0,05222706237316083 ano e o desconto implícito índice/forward é 1,000696627339239. O mark informado foi 0,08670000 BTC por contrato; o motor calculou 0,08668329395933366 BTC, diferença de -0,00001670604066634 BTC. Um cálculo independente da fórmula de Black-Scholes publicada pela Deribit, em USD e convertido pelo índice para BTC, resultou em 0,08668329395933370 BTC; a diferença em relação ao motor foi inferior a 10⁻¹² BTC. O mark ficou dentro da tolerância prática de meio tick, 0,00025 BTC, aplicada apenas a esta comparação. O cálculo independente verifica a implementação da mesma fórmula; não é uma fonte independente de preços nem demonstra capacidade preditiva.
+
+Em uma medição local de 06/12/2026, uma interação com um contrato no teste de interface AppTest levou 0,146 segundo, com Python 3.14 e Streamlit 1.68. É uma observação pontual, não uma garantia de latência em outros ambientes ou cenários.
+
+Na avaliação local dos CSVs disponíveis em 06/12/2026, a referência diária teve 70 observações no teste final, erro absoluto médio central de US$ 4.577,84, cobertura de 95,71% e interval score médio de US$ 37.229,23. O experimento de contextos teve erro de US$ 4.711,84 e interval score de US$ 38.830,05, não atingindo o critério de adoção; permanece experimental. Os valores dependem da cobertura dos arquivos e não garantem desempenho futuro.
+
 ## Volume, agressão e Open Interest
 
 O coletor agora adiciona volume explícito em BTC e USD, RVOL de 20 sessões e, nas sessões de fluxo coletadas, volume por agressão compradora/vendedora, delta e CVD. Também mantém um histórico local de snapshots de Open Interest.
@@ -167,5 +199,5 @@ python coletar_dados.py
 1. Atualiza preços, volumes e métricas de fluxo e registra um snapshot de Open Interest.
 2. Atualiza os arquivos de contratos e ciclos de vencimento da Deribit.
 
-- **Zero dependências extras**: Usa apenas módulos nativos do Python (`urllib`, `json`, `csv`, `datetime`, `time`).
+- **Coletor sem dependências extras**: `coletar_dados.py` usa módulos nativos do Python; a interface Streamlit tem as dependências listadas acima.
 - **Codificação UTF-8 com BOM (`utf-8-sig`)**: Abre diretamente no Microsoft Excel, LibreOffice, Google Sheets e bibliotecas de dados sem erros de acentuação.

@@ -62,7 +62,7 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     const chart = createChart(element, {
       autoSize: true,
       crosshair: { mode: CrosshairMode.Normal },
-      layout: { background: { type: ColorType.Solid, color: '#0c1016' }, textColor: '#8e9aaa', attributionLogo: true },
+      layout: { background: { type: ColorType.Solid, color: '#0c1016' }, textColor: '#8e9aaa', attributionLogo: false },
       grid: { vertLines: { color: '#151d28' }, horzLines: { color: '#151d28' } },
       rightPriceScale: { borderColor: '#26303d' },
       timeScale: { borderColor: '#26303d', timeVisible: true },

@@ -24,7 +24,7 @@ import urllib.request
 
 from volume_deribit import (
     DAY_MS, PRICE_FIELDS, atomic_csv, carregar_velas, coletar_fluxo,
-    coletar_open_interest, date_ms, enriquecer_precos,
+    coletar_open_interest, date_ms, enriquecer_precos, iso, number, SESSION_MS,
 )
 
 # Constantes e caminhos
@@ -196,6 +196,103 @@ def salvar_precos(velas_deribit, velas_completas, fluxos=None):
                ["datetime", "open", "high", "low", "close", "volume", "cost_volume", "source"] + PRICE_FIELDS,
                rows)
     print(f"-> Salvo: {path_10y} ({len(velas_completas)} registros)")
+
+
+def atualizar_precos_diarios(path, now_ms):
+    """Atualiza apenas o CSV Deribit; nenhuma outra base é escrita.
+
+    Janelas conservadoras de 100 sessões não presumem paginação implícita:
+    qualquer candle ausente, repetido ou inconsistente cancela a publicação.
+    """
+    with open(path, newline="", encoding="utf-8-sig") as stream:
+        reader = csv.DictReader(stream)
+        fields = reader.fieldnames
+        required = ["datetime", "open", "high", "low", "close", "volume", "cost_btc"] + PRICE_FIELDS
+        if not fields or len(fields) != len(set(fields)) or not set(required).issubset(fields):
+            raise ValueError("Cabeçalho do CSV Deribit incompatível")
+        rows = list(reader)
+    if not rows:
+        raise ValueError("CSV Deribit vazio")
+
+    def validar(candle):
+        ts = int(candle["timestamp_ms"])
+        if ts % DAY_MS != SESSION_MS or candle["datetime"] != ms_to_date_only(ts):
+            raise ValueError("Candle fora da sessão diária de 08:00 UTC")
+        o, h, l, c = (number(candle[k]) for k in ("open", "high", "low", "close"))
+        if min(o, h, l, c) <= 0 or not (l <= min(o, c) <= max(o, c) <= h):
+            raise ValueError("OHLC inválido")
+        if number(candle["volume"]) < 0 or number(candle["cost"]) < 0:
+            raise ValueError("Volume inválido")
+        return ts
+
+    velas = []
+    for i, row in enumerate(rows):
+        candle = {**{k: row[k] for k in ("datetime", "open", "high", "low", "close", "volume")},
+                  "timestamp_ms": int(row["timestamp_ms"]), "cost": row["cost_btc"],
+                  "source": "Deribit BTC-PERPETUAL"}
+        ts = validar(candle)
+        if velas and ts != velas[-1]["timestamp_ms"] + DAY_MS:
+            raise ValueError("Histórico contém lacuna, duplicata ou ordem inválida")
+        if row["candle_start_utc"] != iso(ts) or row["candle_end_utc"] != iso(ts + DAY_MS):
+            raise ValueError("Intervalo do candle incompatível")
+        if (row.get("source") not in (None, "Deribit BTC-PERPETUAL") or
+            row["volume_usd_estimated"] != "false" or
+            number(row["volume_btc"]) != number(row["volume"]) or
+            number(row["volume_usd"]) != number(row["cost_btc"])):
+            raise ValueError("Origem ou unidades de volume incompatíveis com Deribit")
+        if row["candle_closed"] not in ("true", "false") or (
+            row["candle_closed"] == "false" and i != len(rows) - 1
+        ) or (row["candle_closed"] == "true" and ts + DAY_MS > now_ms):
+            raise ValueError("Indicador de fechamento inconsistente")
+        velas.append(candle)
+
+    current = ((now_ms - SESSION_MS) // DAY_MS) * DAY_MS + SESSION_MS
+    if velas[-1]["timestamp_ms"] > current:
+        raise ValueError("Histórico contém candle futuro")
+    start = velas[max(0, len(velas) - 2)]["timestamp_ms"]
+    coletadas = []
+    while start <= current:
+        last = min(start + 99 * DAY_MS, current)
+        page = coletar_historico_deribit(start, min(last + DAY_MS - 1, now_ms))
+        expected = list(range(start, last + 1, DAY_MS))
+        if [validar(c) for c in page] != expected:
+            raise RuntimeError("Página de candles incompleta, duplicada ou fora de ordem")
+        coletadas.extend(page)
+        start = last + DAY_MS
+
+    by_ts = {c["timestamp_ms"]: c for c in velas}
+    old_rows = {int(row["timestamp_ms"]): row for row in rows}
+    for candle in coletadas:
+        ts = candle["timestamp_ms"]
+        old = by_ts.get(ts)
+        if old and old_rows[ts]["candle_closed"] == "true" and any(
+            number(old[k]) != number(candle[k]) for k in ("open", "high", "low", "close", "volume", "cost")
+        ):
+            raise RuntimeError("Candle fechado existente diverge da API; atualização cancelada")
+        if old and old_rows[ts]["flow_coverage_complete"] == "true" and any(
+            number(old[k]) != number(candle[k]) for k in ("volume", "cost")
+        ):
+            raise RuntimeError("Volume divergente de fluxo existente; atualização cancelada")
+        by_ts[ts] = candle
+
+    merged = [by_ts[ts] for ts in sorted(by_ts)]
+    enriched = enriquecer_precos(merged, {}, now_ms)
+    output = []
+    for row in enriched:
+        ts = row["timestamp_ms"]
+        old = old_rows.get(ts)
+        if old and old["candle_closed"] == "true":
+            output.append(old)
+            continue
+        row["cost_btc"] = row["cost"]
+        if old:
+            # Mantém colunas adicionais e fluxo já coletado, sem reescrever os dados.
+            for key in fields:
+                if key not in row or key in ("buy_volume_usd", "sell_volume_usd", "delta_usd", "cvd_usd", "cvd_start_utc", "flow_coverage_complete"):
+                    row[key] = old[key]
+        output.append(row)
+    atomic_csv(path, fields, output)
+    return len(output)
 
 
 # ==============================================================================
@@ -403,6 +500,8 @@ def processar_e_salvar_vencimentos(contratos):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--somente-precos-diarios", action="store_true",
+                        help="Atualiza somente btc_ohlc_deribit_puro.csv, sem fluxo, OI ou série combinada")
     parser.add_argument("--somente-volume", action="store_true",
                         help="Atualiza candles recentes e volume usando os CSVs existentes; não coleta contratos")
     parser.add_argument("--dias-fluxo", type=int, default=2,
@@ -410,6 +509,13 @@ def main():
     parser.add_argument("--inicio-fluxo", help="Primeira sessão histórica de fluxo (YYYY-MM-DD, abertura às 08 UTC)")
     parser.add_argument("--fim-fluxo", help="Última sessão histórica de fluxo, inclusive (YYYY-MM-DD)")
     args = parser.parse_args()
+    if args.somente_precos_diarios:
+        if args.somente_volume or args.inicio_fluxo or args.fim_fluxo or args.dias_fluxo != 2:
+            parser.error("--somente-precos-diarios não aceita opções de fluxo ou volume")
+        path = os.path.join(OUTPUT_DIR, "btc_ohlc_deribit_puro.csv")
+        count = atualizar_precos_diarios(path, int(time.time() * 1000))
+        print(f"-> Atualizado somente {path} ({count} registros); série combinada preservada")
+        return
     if args.dias_fluxo < 1:
         parser.error("--dias-fluxo precisa ser maior que zero")
     if args.fim_fluxo and not args.inicio_fluxo:
