@@ -55,7 +55,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   };
   globalThis.fetch = async (url, options) => {
     if (url === '/api/opcoes/catalogo') return { ok: true, json: async () => ({ instrumentos: [expiry, nextExpiry].flatMap((expiration, index) => ['C', 'P'].map(side => ({ instrument_name: `BTC-${index ? '27DEC26' : '26DEC26'}-20000-${side}`, expiration_timestamp: expiration, strike: 20000, option_type: side === 'C' ? 'call' : 'put', settlement_currency: 'BTC', quote_currency: 'BTC' }))) }) };
-    if (url.startsWith('/api/opcoes/resumos')) return { ok: true, json: async () => ({ resumos: ['C', 'P'].map(side => ({ instrument_name: `BTC-26DEC26-20000-${side}`, bid_price: side === 'C' ? 0.01 : 0.02, ask_price: side === 'C' ? 0.03 : 0.04, creation_timestamp: Date.now() })) }) };
+    if (url.startsWith('/api/opcoes/resumos')) return { ok: true, json: async () => ({ resumos: ['C', 'P'].map(side => ({ instrument_name: `BTC-26DEC26-20000-${side}`, bid_price: side === 'C' ? 0.00000001 : 0.02, ask_price: side === 'C' ? 0.03 : 0.04, creation_timestamp: Date.now() })) }) };
     if (url.startsWith('/api/opcoes/candle?')) {
       const params = new URL(url, 'http://localhost').searchParams;
       optionRequests.push({ instrument: params.get('instrumento'), start: Number(params.get('inicio')), resolution: params.get('resolucao') });
@@ -107,7 +107,9 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(expiryMenu.open, true);
   assert.equal(expiryMenus[1].open, false);
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 10)); });
-  assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '0,01', '0,03', '20.000', '0,02', '0,04', '']);
+  assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '0,00000001', '0,03000000', '20.000', '0,02000000', '0,04000000', '']);
+  assert.equal(window.getComputedStyle(expiryMenu.querySelector('thead .quote-bid')).color, 'rgb(64, 214, 147)');
+  assert.equal(window.getComputedStyle(expiryMenu.querySelector('thead .quote-ask')).color, 'rgb(255, 107, 107)');
   const choices = expiryMenu.querySelectorAll('input[type="checkbox"]');
   await act(async () => { choices[0].click(); choices[1].click(); });
   assert.equal(choices[0].checked && choices[1].checked, true);

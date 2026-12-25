@@ -8,10 +8,12 @@
 .expiry-tab-menu > summary::-webkit-details-marker { display: none; }
 .expiry-tab-menu > summary:focus-visible { outline: 2px solid #7db5ff; outline-offset: -2px; }
 .expiry-tab-menu[open] { color: #e4ebf3; background: #223244; }
-.strike-menu { position: fixed; top: 32.4px; z-index: 10; width: 340px; max-width: calc(100vw - 12px); height: calc(100vh - 32.4px); height: calc(100dvh - 32.4px); overflow: auto; overscroll-behavior: contain; color: #dbe3ed; background: #17212e; border: 1px solid #36475a; border-radius: 0 4px 4px 4px; box-shadow: 0 6px 18px #0008; }
+.strike-menu { position: fixed; top: 32.4px; z-index: 10; width: 440px; max-width: calc(100vw - 12px); height: calc(100vh - 32.4px); height: calc(100dvh - 32.4px); overflow: auto; overscroll-behavior: contain; color: #dbe3ed; background: #17212e; border: 1px solid #36475a; border-radius: 0 4px 4px 4px; box-shadow: 0 6px 18px #0008; }
 .strike-menu table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; font-size: 11px; }
 .strike-menu th, .strike-menu td { height: 25px; padding: 2px 3px; border-bottom: 1px solid #263647; }
 .strike-menu th { color: #aebac9; font-weight: 600; }
+.strike-menu .quote-bid { color: #40d693; }
+.strike-menu .quote-ask { color: #ff6b6b; }
 .strike-menu th:first-child, .strike-menu th:last-child { width: 35px; }
 .strike-menu th + th, .strike-menu td + td { border-left: 1px solid #263647; }
 .strike-menu tbody tr:last-child td { border-bottom: 0; }

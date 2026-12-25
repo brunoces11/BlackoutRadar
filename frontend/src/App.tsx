@@ -20,7 +20,7 @@ const formatExpiry = (timestamp: number) => {
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value ?? '';
   return `${part('day')} ${part('month').replace('.', '')} ${part('year')}`;
 };
-const formatOptionValue = (value: number | null | undefined) => value == null ? '—' : new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(value);
+const formatOptionValue = (value: number | null | undefined) => value == null ? '—' : new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 8, maximumFractionDigits: 8 }).format(value);
 type PointContract = { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null };
 type AppOptionPoint = { id: string; time: number; price: number; resolution: string; contracts: PointContract[]; placement: 'above' | 'below'; candleEdge: number };
 
@@ -276,7 +276,7 @@ export default function App() {
           const bySide = new Map(instruments.map(item => [`${item.option_type}:${item.strike}`, item]));
           const displayContract = (name: string) => { const item = optionInstruments.find(candidate => candidate.instrument_name === name); return item ? `${item.option_type === 'call' ? 'Call' : 'Put'} ${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(item.strike)}` : name; };
           return <details key={date} className="expiry-tab expiry-tab-menu" onToggle={event => { const details = event.currentTarget; if (details.open) { details.parentElement?.querySelectorAll('details[open]').forEach(other => { if (other instanceof window.HTMLDetailsElement && other !== details) other.open = false; }); setOpenExpiry(date); } else setOpenExpiry(current => current === date ? null : current); }}>
-            <summary onClick={event => { const menu = event.currentTarget.nextElementSibling; if (menu instanceof window.HTMLElement) { const width = Math.min(340, window.innerWidth - 12); menu.style.left = `${Math.max(6, Math.min(event.currentTarget.getBoundingClientRect().left, window.innerWidth - width - 6))}px`; } if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>{label}</summary>
+            <summary onClick={event => { const menu = event.currentTarget.nextElementSibling; if (menu instanceof window.HTMLElement) { const width = Math.min(440, window.innerWidth - 12); menu.style.left = `${Math.max(6, Math.min(event.currentTarget.getBoundingClientRect().left, window.innerWidth - width - 6))}px`; } if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>{label}</summary>
             <div className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes de ${label}`}>
               {compact ? <div className="strike-selection" aria-label="Strikes selecionados">
                 {choices.map(name => <span key={name} className="strike-selection-item"><span aria-hidden="true">✓</span> {displayContract(name)}</span>)}
@@ -285,16 +285,16 @@ export default function App() {
               {optionCatalogError && <div className="strike-error" role="alert">{optionCatalogError}</div>}
               {optionSummaryError && <div className="strike-error" role="status">{optionSummaryError}</div>}
               <table>
-                <thead><tr><th scope="col">C</th><th scope="col" aria-label="Bid da call">Bid</th><th scope="col" aria-label="Ask da call">Ask</th><th scope="col">Price</th><th scope="col" aria-label="Bid da put">Bid</th><th scope="col" aria-label="Ask da put">Ask</th><th scope="col">P</th></tr></thead>
+                <thead><tr><th scope="col">C</th><th scope="col" className="quote-bid" aria-label="Bid da call em BTC">Bid</th><th scope="col" className="quote-ask" aria-label="Ask da call em BTC">Ask</th><th scope="col">Price</th><th scope="col" className="quote-bid" aria-label="Bid da put em BTC">Bid</th><th scope="col" className="quote-ask" aria-label="Ask da put em BTC">Ask</th><th scope="col">P</th></tr></thead>
                 <tbody>{strikes.map(strike => {
                   const call = bySide.get(`call:${strike}`), put = bySide.get(`put:${strike}`);
                   const callQuote = call ? optionSummariesByName[call.instrument_name] : undefined, putQuote = put ? optionSummariesByName[put.instrument_name] : undefined;
                   const price = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(strike);
                   return <tr key={strike}>
                   <td>{call && <input type="checkbox" aria-label={`Call ${price}`} checked={choices.includes(call.instrument_name)} onChange={() => toggleStrike(date, call.instrument_name)} />}</td>
-                  <td>{formatOptionValue(callQuote?.bid_price)}</td><td>{formatOptionValue(callQuote?.ask_price)}</td>
+                  <td className="quote-bid">{formatOptionValue(callQuote?.bid_price)}</td><td className="quote-ask">{formatOptionValue(callQuote?.ask_price)}</td>
                   <td>{price}</td>
-                  <td>{formatOptionValue(putQuote?.bid_price)}</td><td>{formatOptionValue(putQuote?.ask_price)}</td>
+                  <td className="quote-bid">{formatOptionValue(putQuote?.bid_price)}</td><td className="quote-ask">{formatOptionValue(putQuote?.ask_price)}</td>
                   <td>{put && <input type="checkbox" aria-label={`Put ${price}`} checked={choices.includes(put.instrument_name)} onChange={() => toggleStrike(date, put.instrument_name)} />}</td>
                 </tr>; })}</tbody>
               </table>
