@@ -79,7 +79,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => root.render(React.createElement(appModule.exports.default)));
   assert.equal(requests[0].resolution, '1D');
   assert.equal(batches.at(-1).at(-1).time, daily);
-  assert.equal(window.document.querySelector('.identity strong').textContent, 'BTC Deribit');
+  assert.equal(window.document.querySelector('.identity strong').textContent, 'BITBOM');
   const expiryMenus = window.document.querySelectorAll('.expiry-tabs details');
   assert.equal(expiryMenus.length, 11);
   const expiryMenu = expiryMenus[2];

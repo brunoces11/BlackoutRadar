@@ -199,7 +199,7 @@ export default function App() {
 
   return <main onPointerDown={(event) => { const target = event.target; if (selectedId && target instanceof window.Element && !target.closest('.drawing-settings, .drawing-hit, .drawing-rect, .drawing-handle')) setSelectedId(null); }}>
     <header>
-      <div className="identity"><strong>BTC Deribit</strong></div>
+      <div className="identity"><strong>BITBOM</strong></div>
       <nav className="expiry-tabs" aria-label="Datas de vencimento">
         {['24 dez 26', '25 dez 26', '26 dez 26', '27 dez 26', '1 jan 27', '8 jan 27', '29 jan 27', '26 fev 27', '26 mar 27', '25 jun 27', '24 set 27'].map(date => {
           const choices = selectedStrikes[date] ?? [];
