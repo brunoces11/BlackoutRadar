@@ -209,7 +209,7 @@ export default function App() {
             <div className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes ilustrativos de ${date}`}>
               {compact ? <div className="strike-selection" aria-label="Strikes selecionados">
                 {choices.map(strike => <span key={strike} className="strike-selection-item"><span aria-hidden="true">✓</span> {strike}</span>)}
-                <button type="button" className="strike-clear" aria-label="Limpar seleção de strikes" title="Limpar seleção" onClick={event => { setSelectedStrikes(current => ({ ...current, [date]: [] })); setCompactDates(current => current.filter(item => item !== date)); setMarkingOptions(false); const details = event.currentTarget.closest('details'); if (details) details.open = false; }}>×</button>
+                <button type="button" className="strike-clear" aria-label="Limpar seleção de strikes" title="Limpar seleção" onClick={event => { setSelectedStrikes(current => ({ ...current, [date]: [] })); setCompactDates(current => current.filter(item => item !== date)); setMarkingOptions(false); if (optionPoints.some(point => point.id === selectedId)) setSelectedId(null); setOptionPoints([]); const details = event.currentTarget.closest('details'); if (details) details.open = false; }}>×</button>
               </div> : <>
               <table>
                 <thead><tr><th scope="col">C</th><th scope="col" aria-label="Bid da call">Bid</th><th scope="col" aria-label="Ask da call">Ask</th><th scope="col">Price</th><th scope="col" aria-label="Bid da put">Bid</th><th scope="col" aria-label="Ask da put">Ask</th><th scope="col">P</th></tr></thead>

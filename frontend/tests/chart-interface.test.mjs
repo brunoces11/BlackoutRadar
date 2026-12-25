@@ -119,7 +119,16 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(expiryMenu.querySelector('[aria-label="Call 20.000"]').checked, true);
   assert.equal(expiryMenu.querySelector('[aria-label="Put 20.000"]').checked, true);
   await act(async () => expiryMenu.querySelector('.strike-menu-actions button').click());
+  globalThis.__chartTest.logical = 1;
+  await act(async () => { for (let i = 0; i < 2; i++) window.document.querySelector('.option-point-input').dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: 11 })); });
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 60)); });
+  assert.equal(window.document.querySelectorAll('.option-point-box').length, 2);
+  await act(async () => window.document.querySelector('.option-point-box').dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
+  assert.ok(window.document.querySelector('[aria-label="Excluir card"]'));
   await act(async () => expiryMenu.querySelector('[aria-label="Limpar seleção de strikes"]').click());
+  assert.equal(window.document.querySelectorAll('.option-point').length, 0);
+  assert.equal(window.document.querySelector('[aria-label="Excluir card"]'), null);
+  delete globalThis.__chartTest.logical;
   assert.equal(expiryMenu.open, false);
   await act(async () => expiryMenu.querySelector('summary').click());
   assert.equal(expiryMenu.querySelector('[aria-label="Call 20.000"]').checked, false);
