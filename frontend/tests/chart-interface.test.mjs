@@ -96,11 +96,13 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(expiryMenu.querySelector('table'), null);
   assert.ok(window.document.querySelector('.option-point-input'));
   globalThis.__chartTest.logical = 1;
-  await act(async () => { for (let i = 0; i < 2; i++) { const event = new window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: 20 + i }); window.document.querySelector('.option-point-input').dispatchEvent(event); } });
+  await act(async () => { for (let i = 0; i < 2; i++) { const event = new window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: i === 0 ? 11 : 10 }); window.document.querySelector('.option-point-input').dispatchEvent(event); } });
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 60)); });
   assert.equal(window.document.querySelectorAll('.option-point').length, 2);
-  assert.match(window.document.querySelector('.option-point').textContent, /26 dez 26 · Call 20.000/);
-  assert.match(window.document.querySelector('.option-point').textContent, /Máx\.: — · Mín\.: —/);
+  const cards = [...window.document.querySelectorAll('.option-point-box')];
+  assert.deepEqual([...cards[0].querySelectorAll('tr')].map(row => [...row.cells].map(cell => cell.textContent.trim())), [['C', '20.000', '▲ —', '▼ —'], ['P', '20.000', '▲ —', '▼ —']]);
+  assert.ok(cards[0].style.bottom);
+  assert.ok(cards[1].style.top);
   delete globalThis.__chartTest.logical;
 
   assert.deepEqual([...expiryMenu.querySelectorAll('.strike-selection-item')].map(item => item.textContent.trim()), ['✓ Call 20.000', '✓ Put 20.000']);

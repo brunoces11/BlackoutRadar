@@ -6,8 +6,8 @@ const priceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0
 
 type Anchor = { time: number; price: number };
 type Projection = { id: string; tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
-type OptionPoint = { id: string; time: number; price: number; resolution: string; contracts: string[] };
-type Props = { markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: { time: number; price: number }) => void; data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void; historyAction?: number };
+type OptionPoint = { id: string; time: number; price: number; resolution: string; contracts: string[]; placement: 'above' | 'below'; candleEdge: number };
+type Props = { markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: { time: number; price: number; placement: 'above' | 'below'; candleEdge: number }) => void; data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void; historyAction?: number };
 
 function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeScale']>, candles: CandlestickData<UTCTimestamp>[], time: number): number | null {
   if (candles.length < 2) return null;
@@ -37,7 +37,7 @@ export default function BtcChart({ markingOptions, optionPoints = [], onOptionPo
   const dataForDrawings = useRef(data);
   const [projected, setProjected] = useState<Projection[]>([]);
   const pointsRef = useRef(optionPoints);
-  const [projectedPoints, setProjectedPoints] = useState<{ id: string; x: number; y: number }[]>([]);
+  const [projectedPoints, setProjectedPoints] = useState<{ id: string; x: number; y: number; gap: number }[]>([]);
   pointsRef.current = optionPoints;
   toolRef.current = drawingTool;
   drawingsRef.current = drawings;
@@ -109,8 +109,10 @@ export default function BtcChart({ markingOptions, optionPoints = [], onOptionPo
       if (serialized !== previousProjection) { previousProjection = serialized; setProjected(next); }
       const pane = chart.paneSize();
       const points = pointsRef.current.flatMap(point => {
-        const x = timeCoordinate(chart.timeScale(), candles, point.time), y = series.priceToCoordinate(point.price);
-        return x !== null && y !== null && x >= 0 && x < pane.width && y >= 0 && y < pane.height ? [{ id: point.id, x, y }] : [];
+        const x = timeCoordinate(chart.timeScale(), candles, point.time), y = series.priceToCoordinate(point.price), edge = series.priceToCoordinate(point.candleEdge);
+        if (x === null || y === null || edge === null || x < 0 || x >= pane.width || y < 0 || y >= pane.height) return [];
+        const gap = Math.max(5, (point.placement === 'above' ? y - edge : edge - y) + 5);
+        return [{ id: point.id, x, y, gap }];
       });
       const serializedPoints = JSON.stringify(points);
       if (serializedPoints !== previousPoints) { previousPoints = serializedPoints; setProjectedPoints(points); }
@@ -187,7 +189,9 @@ export default function BtcChart({ markingOptions, optionPoints = [], onOptionPo
     const index = Math.round(logical);
     if (index < 0 || index >= candles.length) return;
     event.preventDefault(); event.stopPropagation();
-    onOptionPoint({ time: candles[index].time, price });
+    const candle = candles[index];
+    const placement = price >= (candle.high + candle.low) / 2 ? 'above' : 'below';
+    onOptionPoint({ time: candle.time, price, placement, candleEdge: placement === 'above' ? candle.high : candle.low });
   };
   const createDrawing = (tool: DrawingTool, first: Anchor, second: Anchor): Drawing => ({ id: crypto.randomUUID(), tool, first, second, color: '#7db5ff', opacity: 100, line_width: 1, line_style: 'solid' });
   const commit = (item: Drawing) => { onDrawingsChange(current => [...current, item]); draft.current = null; setPreview(null); completeRef.current(); };
@@ -271,6 +275,17 @@ export default function BtcChart({ markingOptions, optionPoints = [], onOptionPo
       })}
       {markingOptions && pane && <rect className="drawing-input option-point-input" x="0" y="0" width={pane.width} height={pane.height} fill="transparent" onPointerDown={placeOptionPoint} />}
     </svg>
-    {projectedPoints.map(position => { const point = optionPoints.find(item => item.id === position.id); if (!point) return null; return <div className={`option-point${position.x > (pane?.width ?? 0) - 200 ? ' near-right' : ''}${position.y < 200 ? ' near-top' : ''}`} key={point.id} style={{ left: position.x, top: position.y }}><span className="option-point-dot" /><div className="option-point-box"><strong>{new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'short' }).format(new Date(point.time * 1000))} · {point.resolution}</strong>{point.contracts.map(contract => <div key={contract}>{contract}<br />Máx.: — · Mín.: —</div>)}<small>Preços indisponíveis</small></div></div>; })}
+    {projectedPoints.map(position => {
+      const point = optionPoints.find(item => item.id === position.id); if (!point) return null;
+      return <div className="option-point" key={point.id} style={{ left: position.x, top: position.y }}>
+        <span className="option-point-dot" />
+        <div className="option-point-box" style={point.placement === 'above' ? { bottom: position.gap } : { top: position.gap }}>
+          <table aria-label="Máximas e mínimas dos contratos"><tbody>{point.contracts.map(contract => {
+            const match = / · (Call|Put) (.+)$/.exec(contract); if (!match) return null;
+            return <tr key={contract}><td>{match[1] === 'Put' ? 'P' : 'C'}</td><td>{match[2]}</td><td aria-label="Máxima indisponível"><span className="option-high" aria-hidden="true">▲</span> —</td><td aria-label="Mínima indisponível"><span className="option-low" aria-hidden="true">▼</span> —</td></tr>;
+          })}</tbody></table>
+        </div>
+      </div>;
+    })}
   </div>;
 }

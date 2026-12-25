@@ -130,8 +130,10 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 
 .option-point { position: absolute; z-index: 4; pointer-events: none; }
 .option-point-dot { position: absolute; width: 7px; height: 7px; transform: translate(-50%, -50%); border-radius: 50%; background: #7db5ff; }
-.option-point-box { pointer-events: auto; position: absolute; left: 6px; bottom: 5px; min-width: 175px; max-height: 190px; overflow: auto; padding: 7px 9px; border: 1px solid #526174; border-radius: 4px; color: #e4ebf3; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
-.option-point-box strong, .option-point-box small { display: block; }
-.option-point-box small { color: #aebac9; }
-.option-point.near-right .option-point-box { left: auto; right: 6px; }
-.option-point.near-top .option-point-box { bottom: auto; top: 5px; }
+.option-point-box { pointer-events: auto; position: absolute; left: 0; transform: translateX(-50%); max-height: 190px; overflow: auto; border: 1px solid #526174; border-radius: 4px; color: #e4ebf3; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
+.option-point-box table { border-collapse: collapse; }
+.option-point-box td { padding: 4px 8px; text-align: center; border-right: 1px solid #36475a; border-bottom: 1px solid #36475a; }
+.option-point-box td:last-child { border-right: 0; }
+.option-point-box tr:last-child td { border-bottom: 0; }
+.option-high { color: #40d693; }
+.option-low { color: #ef5350; }

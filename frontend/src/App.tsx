@@ -20,7 +20,7 @@ export default function App() {
   const [selectedStrikes, setSelectedStrikes] = useState<Record<string, string[]>>({});
   const [compactDates, setCompactDates] = useState<string[]>([]);
   const [markingOptions, setMarkingOptions] = useState(false);
-  const [optionPoints, setOptionPoints] = useState<{ id: string; time: number; price: number; resolution: string; contracts: string[] }[]>([]);
+  const [optionPoints, setOptionPoints] = useState<{ id: string; time: number; price: number; resolution: string; contracts: string[]; placement: 'above' | 'below'; candleEdge: number }[]>([]);
   const toggleStrike = (date: string, strike: string) => setSelectedStrikes(current => {
     const choices = current[date] ?? [];
     return { ...current, [date]: choices.includes(strike) ? choices.filter(item => item !== strike) : [...choices, strike] };
