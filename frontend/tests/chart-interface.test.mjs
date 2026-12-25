@@ -54,7 +54,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     createOptions(value) { initialChartOptions.push(value); },
   };
   globalThis.fetch = async (url, options) => {
-    if (url === '/api/opcoes/catalogo') return { ok: true, json: async () => ({ instrumentos: [...[expiry, nextExpiry].flatMap((expiration, index) => ['C', 'P'].map(side => ({ instrument_name: `BTC-${index ? '27DEC26' : '26DEC26'}-20000-${side}`, expiration_timestamp: expiration, strike: 20000, option_type: side === 'C' ? 'call' : 'put', settlement_currency: 'BTC', quote_currency: 'BTC' }))), { instrument_name: 'BTC_USDC-26DEC26-21000-C', expiration_timestamp: expiry, strike: 21000, option_type: 'call', settlement_currency: 'USDC', quote_currency: 'USDC' }] }) };
+    if (url === '/api/opcoes/catalogo') return { ok: true, json: async () => ({ instrumentos: [...[expiry, nextExpiry].flatMap((expiration, index) => ['C', 'P'].map(side => ({ instrument_name: `BTC-${index ? '27DEC26' : '26DEC26'}-20000-${side}`, expiration_timestamp: expiration, strike: 20000, option_type: side === 'C' ? 'call' : 'put', settlement_currency: 'BTC', quote_currency: 'BTC' }))), ...['C', 'P'].map(side => ({ instrument_name: `BTC_USDC-26DEC26-20000-${side}`, expiration_timestamp: expiry, strike: 20000, option_type: side === 'C' ? 'call' : 'put', settlement_currency: 'USDC', quote_currency: 'USDC' })), { instrument_name: 'BTC_USDC-26DEC26-21000-C', expiration_timestamp: expiry, strike: 21000, option_type: 'call', settlement_currency: 'USDC', quote_currency: 'USDC' }] }) };
     if (url.startsWith('/api/opcoes/resumos')) return { ok: true, json: async () => ({ resumos: ['C', 'P'].map(side => ({ instrument_name: `BTC-26DEC26-20000-${side}`, bid_price: side === 'C' ? 0.00000001 : 0.02, ask_price: side === 'C' ? 0.03 : 0.04, creation_timestamp: Date.now() })) }) };
     if (url.startsWith('/api/opcoes/candle?')) {
       const params = new URL(url, 'http://localhost').searchParams;
@@ -113,10 +113,15 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     optionSocket.onmessage({ data: JSON.stringify({ tipo: 'indice', preco: 50000 }) });
     optionSocket.onmessage({ data: JSON.stringify({ tipo: 'cotacao', instrument_name: 'BTC-26DEC26-20000-C', bid_price: 0.00000001, ask_price: 0.03 }) });
     optionSocket.onmessage({ data: JSON.stringify({ tipo: 'cotacao', instrument_name: 'BTC-26DEC26-20000-P', bid_price: 0.02, ask_price: 0.04 }) });
+    optionSocket.onmessage({ data: JSON.stringify({ tipo: 'cotacao', instrument_name: 'BTC_USDC-26DEC26-20000-C', bid_price: 30000, ask_price: 35000 }) });
+    optionSocket.onmessage({ data: JSON.stringify({ tipo: 'cotacao', instrument_name: 'BTC_USDC-26DEC26-20000-P', bid_price: 40000, ask_price: 45000 }) });
     optionSocket.onmessage({ data: JSON.stringify({ tipo: 'cotacao', instrument_name: 'BTC_USDC-26DEC26-21000-C', bid_price: 20000, ask_price: 25000 }) });
   });
   assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '<0,0001', '0,03', '20.000', '0,02', '0,04', '']);
   assert.deepEqual([...expiryMenu.querySelectorAll('tbody tr')[1].cells].map(item => item.textContent.trim()), ['','0,4','0,5','21.000','—','—','']);
+  await act(async () => optionSocket.onclose());
+  assert.deepEqual([...expiryMenu.querySelector('tbody tr').cells].map(item => item.textContent.trim()), ['', '—', '—', '20.000', '—', '—', '']);
+  assert.match(expiryMenu.textContent, /Conexão interrompida/);
   assert.equal(window.getComputedStyle(expiryMenu.querySelector('thead .quote-bid')).color, 'rgb(64, 214, 147)');
   assert.equal(window.getComputedStyle(expiryMenu.querySelector('thead .quote-ask')).color, 'rgb(255, 107, 107)');
   const choices = expiryMenu.querySelectorAll('input[type="checkbox"]');

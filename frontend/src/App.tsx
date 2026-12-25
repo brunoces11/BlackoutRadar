@@ -66,16 +66,22 @@ export default function App() {
           if (message.tipo === 'conectado') { attempts = 0; setOptionSummaryError(''); }
           if (message.tipo === 'indice' && Number.isFinite(message.preco) && message.preco > 0) setBtcUsdIndex(message.preco);
           if (message.tipo === 'cotacao' && typeof message.instrument_name === 'string') {
-            setOptionSummariesByName(current => ({ ...current, [message.instrument_name]: {
-              instrument_name: message.instrument_name, bid_price: message.bid_price ?? null,
-              ask_price: message.ask_price ?? null, creation_timestamp: Date.now(),
-            } }));
+            setOptionSummariesByName(current => {
+              const bid = message.bid_price ?? null, ask = message.ask_price ?? null;
+              const previous = current[message.instrument_name];
+              if (previous && previous.bid_price === bid && previous.ask_price === ask) return current;
+              return { ...current, [message.instrument_name]: {
+                instrument_name: message.instrument_name, bid_price: bid,
+                ask_price: ask, creation_timestamp: Date.now(),
+              } };
+            });
           }
         } catch { socket?.close(); }
       };
       socket.onerror = () => socket?.close();
       socket.onclose = () => {
         if (!active) return;
+        setOptionSummariesByName({}); setBtcUsdIndex(null);
         setOptionSummaryError('Conexão interrompida; reconectando às cotações…');
         timer = window.setTimeout(connect, Math.min(30000, 1000 * 2 ** Math.min(attempts++, 5)));
       };
@@ -293,7 +299,11 @@ export default function App() {
           const compact = compactDates.includes(date);
           const instruments = optionInstruments.filter(item => item.expiration_timestamp === timestamp).sort((a, b) => a.strike - b.strike || a.option_type.localeCompare(b.option_type));
           const strikes = [...new Set(instruments.map(item => item.strike))];
-          const bySide = new Map(instruments.map(item => [`${item.option_type}:${item.strike}`, item]));
+          const bySide = new Map<string, OptionInstrument>();
+          for (const item of instruments) {
+            const key = `${item.option_type}:${item.strike}`;
+            if (!bySide.has(key) || item.settlement_currency === 'BTC') bySide.set(key, item);
+          }
           const displayContract = (name: string) => { const item = optionInstruments.find(candidate => candidate.instrument_name === name); return item ? `${item.option_type === 'call' ? 'Call' : 'Put'} ${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(item.strike)}` : name; };
           return <details key={date} className="expiry-tab expiry-tab-menu" onToggle={event => { const details = event.currentTarget; if (details.open) { details.parentElement?.querySelectorAll('details[open]').forEach(other => { if (other instanceof window.HTMLDetailsElement && other !== details) other.open = false; }); setOpenExpiry(date); } else setOpenExpiry(current => current === date ? null : current); }}>
             <summary onClick={event => { const menu = event.currentTarget.nextElementSibling; if (menu instanceof window.HTMLElement) { const width = Math.min(440, window.innerWidth - 12); menu.style.left = `${Math.max(6, Math.min(event.currentTarget.getBoundingClientRect().left, window.innerWidth - width - 6))}px`; } if (compact && event.currentTarget.parentElement?.hasAttribute('open')) { event.preventDefault(); setCompactDates(current => current.filter(item => item !== date)); } }}>{label}</summary>
