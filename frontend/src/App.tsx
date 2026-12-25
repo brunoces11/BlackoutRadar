@@ -5,6 +5,7 @@ import OptionsPanel from './OptionsPanel';
 import { candles, localCandles, DataChanged, optionCatalog, optionCandle, type OptionInstrument, type OptionSummary, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
 import { mergeMinute, subscribeCandles } from './live';
 import { useLayout } from './useLayout';
+import { formatBtc } from './formatBtc';
 
 const stamp = (timestamp: number, timeZone: string) => new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'medium' }).format(new Date(timestamp * 1000));
 const lineStyles: { value: Drawing['line_style']; label: string; dash?: string }[] = [
@@ -22,10 +23,8 @@ const formatExpiry = (timestamp: number) => {
 };
 const formatOptionValue = (value: number | null | undefined, settlement: OptionInstrument['settlement_currency'] | undefined, btcUsd: number | null) => {
   if (value == null) return '—';
-  const btcValue = settlement === 'USDC' ? (btcUsd ? value / btcUsd : null) : value;
-  if (btcValue == null) return '—';
-  if (btcValue > 0 && btcValue < 0.0001) return '<0,0001';
-  return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(btcValue);
+  if (settlement === 'USDC') return btcUsd ? formatBtc(value, btcUsd) : '—';
+  return formatBtc(value);
 };
 type PointContract = { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null; daily_timezone?: 'UTC' | 'America/Sao_Paulo' };
 type AppOptionPoint = { id: string; time: number; price: number; resolution: string; contracts: PointContract[]; placement: 'above' | 'below'; candleEdge: number };

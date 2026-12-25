@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CandlestickSeries, ColorType, createChart, CrosshairMode, TickMarkType, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
 import type { Drawing, DrawingTool } from './api';
+import { formatBtc } from './formatBtc';
 
 const priceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
 const optionPriceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 });
@@ -25,6 +26,9 @@ function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeSc
 
 export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPoints = [], onOptionPoint, data, resolution, timeZone, onOlder, drawingTool, onDrawingComplete, drawings, onDrawingsChange, selectedId, onSelect, historyAction }: Props) {
   const container = useRef<HTMLDivElement>(null);
+  const [spacePan, setSpacePan] = useState(false);
+  const [panDragging, setPanDragging] = useState(false);
+  const panGesture = useRef<{ pointer: number; x: number; y: number; width: number; height: number; time: { from: number; to: number }; price: { from: number; to: number } } | null>(null);
   const toolRef = useRef(drawingTool);
   const completeRef = useRef(onDrawingComplete);
   const draft = useRef<Anchor | null>(null);
@@ -46,6 +50,21 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
   dataForDrawings.current = data;
   useEffect(() => { draft.current = null; setPreview(null); createGesture.current = null; }, [drawingTool]);
   useEffect(() => { draft.current = null; setPreview(null); createGesture.current = null; gesture.current = null; movingRef.current = null; setMoving(null); }, [historyAction]);
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || event.ctrlKey || event.altKey || event.metaKey) return;
+      const target = event.target;
+      if (target instanceof window.HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"], .option-point-content'))) return;
+      event.preventDefault();
+      setSpacePan(true);
+    };
+    const up = (event: KeyboardEvent) => { if (event.code === 'Space') setSpacePan(false); };
+    const blur = () => { setSpacePan(false); panGesture.current = null; setPanDragging(false); };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
+  }, []);
   useEffect(() => {
     const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') { draft.current = null; setPreview(null); movingRef.current = null; setMoving(null); gesture.current = null; createGesture.current = null; if (toolRef.current) completeRef.current(); else onSelect(null); } };
     window.addEventListener('keydown', cancel);
@@ -288,8 +307,9 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
           <div className="option-point-content" role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }}>
             <table aria-label="Máximas e mínimas dos contratos"><tbody>{point.contracts.map(contract => {
               const fallback = contract.state === 'no_data' ? 's/d' : contract.state === 'error' ? 'erro' : '…';
-              const high = contract.state === 'ok' && contract.high !== null ? optionPriceFormatter.format(contract.high) : fallback;
-              const low = contract.state === 'ok' && contract.low !== null ? optionPriceFormatter.format(contract.low) : fallback;
+              const format = (value: number) => contract.quote_currency === 'BTC' ? formatBtc(value) : optionPriceFormatter.format(value);
+              const high = contract.state === 'ok' && contract.high !== null ? format(contract.high) : fallback;
+              const low = contract.state === 'ok' && contract.low !== null ? format(contract.low) : fallback;
               const status = contract.state === 'loading' ? 'Carregando' : contract.state === 'error' ? 'Dados indisponíveis' : contract.state === 'no_data' ? 'Sem dados históricos para este dia' : `Máxima e mínima do dia em ${contract.quote_currency}`;
               return <tr key={contract.instrument_name} title={`${contract.instrument_name} · ${status}`}><td>{contract.option_type === 'put' ? 'P' : 'C'}</td><td>{priceFormatter.format(contract.strike)}</td><td aria-label={`Máxima ${high}`}><span className="option-high" aria-hidden="true">▲</span> {high}</td><td aria-label={`Mínima ${low}`}><span className="option-low" aria-hidden="true">▼</span> {low}</td></tr>;
             })}</tbody></table>
@@ -298,5 +318,25 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
         </div>
       </div>;
     })}
+    {(spacePan || panDragging) && pane && <div className={`pan-layer${panDragging ? ' dragging' : ''}`} style={{ width: pane.width, height: pane.height }}
+      onPointerDown={event => {
+        if (!spacePan || event.button !== 0 || !chartRef.current) return;
+        const time = chartRef.current.timeScale().getVisibleLogicalRange();
+        const price = chartRef.current.priceScale('right').getVisibleRange();
+        if (!time || !price || !pane.width || !pane.height) return;
+        event.preventDefault(); event.stopPropagation();
+        panGesture.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, width: pane.width, height: pane.height, time, price };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setPanDragging(true);
+      }}
+      onPointerMove={event => {
+        const active = panGesture.current, chart = chartRef.current;
+        if (!active || active.pointer !== event.pointerId || !chart) return;
+        const dx = event.clientX - active.x, dy = event.clientY - active.y;
+        if (dx) { const shift = dx * (active.time.to - active.time.from) / active.width; chart.timeScale().setVisibleLogicalRange({ from: active.time.from - shift, to: active.time.to - shift }); }
+        if (dy) { const shift = dy * (active.price.to - active.price.from) / active.height; const scale = chart.priceScale('right'); scale.setAutoScale(false); scale.setVisibleRange({ from: active.price.from + shift, to: active.price.to + shift }); }
+      }}
+      onPointerUp={event => { if (panGesture.current?.pointer === event.pointerId) { panGesture.current = null; setPanDragging(false); } }}
+      onPointerCancel={() => { panGesture.current = null; setPanDragging(false); }} />}
   </div>;
 }

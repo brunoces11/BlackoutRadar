@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { formatBtc } from './formatBtc';
 
 type Instrument = { instrument_name: string; settlement_currency: 'BTC' | 'USDC'; option_type: 'call' | 'put'; expiration_timestamp: number; strike: number; quote_currency: string; contract_size: number };
 type Trade = { instrument_name: string; trade_id: string; trade_seq: number; timestamp: number; direction: string; price: number; amount: number };
@@ -6,6 +7,7 @@ type Book = { origem_ms: number; bids: string[][]; asks: string[][] };
 type Summary = { instrument_name: string; bid_price: number | null; ask_price: number | null; last: number | null };
 const fmtTime = (ms: number) => new Date(ms).toLocaleString('pt-BR', { timeZone: 'UTC', timeZoneName: 'short' });
 const fmt = (value: number | string | null | undefined) => value == null ? '—' : String(value);
+const fmtPrice = (value: number | string | null | undefined, currency: 'BTC' | 'USDC') => currency === 'BTC' ? formatBtc(value) : fmt(value);
 
 export default function OptionsPanel() {
   const [open, setOpen] = useState(false);
@@ -127,12 +129,12 @@ export default function OptionsPanel() {
           <label>Vencimento <select value={expiry} onChange={e => { setExpiry(e.target.value); setSelected(''); }}>{expiries.map(x => <option key={x} value={x}>{fmtTime(x)}</option>)}</select></label>
           <button type="button" onClick={() => setCatalogVersion(v => v + 1)}>Atualizar catálogo</button></div>
           {error && <p role="alert">{error}</p>}
-          <div className="options-columns"><section className="options-chain"><table><thead><tr><th>Strike</th><th>Tipo</th><th>Bid</th><th>Ask</th><th>Último</th></tr></thead><tbody>{rows.map(i => { const s = summaryMap.get(i.instrument_name); return <tr key={i.instrument_name} onClick={() => setSelected(i.instrument_name)} className={selected === i.instrument_name ? 'selected' : ''}><td><button type="button" onClick={() => setSelected(i.instrument_name)}>{i.strike}</button></td><td>{i.option_type}</td><td>{fmt(s?.bid_price)}</td><td>{fmt(s?.ask_price)}</td><td>{fmt(s?.last)}</td></tr>; })}</tbody></table></section>
-          <section className="options-detail">{!current ? <p>Selecione um contrato para acompanhar o livro e os negócios.</p> : <><h3>{current.instrument_name}</h3><p>{status} · Preço em {current.quote_currency} · Tamanho {current.contract_size} BTC</p>
-            <p>Bid {fmt(book?.bids[0]?.[0])} · Ask {fmt(book?.asks[0]?.[0])} · Último {fmt(ticker?.last_price as number | undefined)}</p>
+          <div className="options-columns"><section className="options-chain"><table><thead><tr><th>Strike</th><th>Tipo</th><th>Bid</th><th>Ask</th><th>Último</th></tr></thead><tbody>{rows.map(i => { const s = summaryMap.get(i.instrument_name); return <tr key={i.instrument_name} onClick={() => setSelected(i.instrument_name)} className={selected === i.instrument_name ? 'selected' : ''}><td><button type="button" onClick={() => setSelected(i.instrument_name)}>{i.strike}</button></td><td>{i.option_type}</td><td>{fmtPrice(s?.bid_price, i.settlement_currency)}</td><td>{fmtPrice(s?.ask_price, i.settlement_currency)}</td><td>{fmtPrice(s?.last, i.settlement_currency)}</td></tr>; })}</tbody></table></section>
+          <section className="options-detail">{!current ? <p>Selecione um contrato para acompanhar o livro e os negócios.</p> : <><h3>{current.instrument_name}</h3><p>{status} · Preço em {current.settlement_currency} · Tamanho {formatBtc(current.contract_size)} BTC</p>
+            <p>Bid {fmtPrice(book?.bids[0]?.[0], current.settlement_currency)} · Ask {fmtPrice(book?.asks[0]?.[0], current.settlement_currency)} · Último {fmtPrice(ticker?.last_price as number | undefined, current.settlement_currency)}</p>
             <p>Livro: {book ? fmtTime(book.origem_ms) : 'aguardando estado atual'}</p>
-            <div className="options-books">{(['bids', 'asks'] as const).map(side => <div key={side}><strong>{side === 'bids' ? 'Compra' : 'Venda'}</strong><table><thead><tr><th>Preço</th><th>Quantidade BTC</th></tr></thead><tbody>{book?.[side].map(([p, q]) => <tr key={p}><td>{p}</td><td>{q}</td></tr>)}</tbody></table></div>)}</div>
-            <h4>Negócios</h4><p>O histórico depende da disponibilidade da Deribit e pode conter publicações atrasadas.</p><table><thead><tr><th>Horário UTC</th><th>Lado</th><th>Preço</th><th>Quantidade BTC</th></tr></thead><tbody>{trades.map(t => <tr key={t.trade_id}><td>{fmtTime(t.timestamp)}</td><td>{t.direction}</td><td>{t.price}</td><td>{t.amount}</td></tr>)}</tbody></table>
+            <div className="options-books">{(['bids', 'asks'] as const).map(side => <div key={side}><strong>{side === 'bids' ? 'Compra' : 'Venda'}</strong><table><thead><tr><th>Preço</th><th>Quantidade BTC</th></tr></thead><tbody>{book?.[side].map(([p, q]) => <tr key={p}><td>{fmtPrice(p, current.settlement_currency)}</td><td>{formatBtc(q)}</td></tr>)}</tbody></table></div>)}</div>
+            <h4>Negócios</h4><p>O histórico depende da disponibilidade da Deribit e pode conter publicações atrasadas.</p><table><thead><tr><th>Horário UTC</th><th>Lado</th><th>Preço</th><th>Quantidade BTC</th></tr></thead><tbody>{trades.map(t => <tr key={t.trade_id}><td>{fmtTime(t.timestamp)}</td><td>{t.direction}</td><td>{fmtPrice(t.price, current.settlement_currency)}</td><td>{formatBtc(t.amount)}</td></tr>)}</tbody></table>
             {before !== null && <button type="button" disabled={loadingMore} onClick={() => { void more(); }}>Carregar negócios anteriores</button>}</>}</section></div>
         </div>
       </div>
