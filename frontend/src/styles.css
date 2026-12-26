@@ -145,3 +145,4 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .option-point-box tr:last-child td { border-bottom: 0; }
 .option-high { color: #40d693; }
 .option-low { color: #ef5350; }
+.option-point:has(> .option-point-box.selected) { z-index: 5; }
