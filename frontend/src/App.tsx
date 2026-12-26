@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
 import BtcChart from './BtcChart';
 import OptionsPanel from './OptionsPanel';
-import { candles, localCandles, DataChanged, optionCatalog, optionCandle, type OptionInstrument, type OptionSummary, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
+import { candles, localCandles, DataChanged, optionCatalog, optionCandle, optionCandleEnd, optionProjection, type OptionInstrument, type OptionSummary, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
+import { restoreOptionPoints, type OptionPoint, type OptionPointDraft } from './optionPoints';
 import { mergeMinute, subscribeCandles } from './live';
 import { useLayout } from './useLayout';
 import { formatBtc } from './formatBtc';
@@ -26,9 +27,7 @@ const formatOptionValue = (value: number | null | undefined, settlement: OptionI
   if (settlement === 'USDC') return btcUsd ? formatBtc(value, btcUsd) : '—';
   return formatBtc(value);
 };
-type PointContract = { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null; daily_timezone?: 'UTC' | 'America/Sao_Paulo' };
-type AppOptionPoint = { id: string; time: number; price: number; resolution: string; contracts: PointContract[]; placement: 'above' | 'below'; candleEdge: number };
-type OptionSession = { selectedStrikes: Record<string, string[]>; compactDates: string[]; markingOptions: boolean; optionPoints: AppOptionPoint[]; openExpiry: string | null };
+type OptionSession = { selectedStrikes: Record<string, string[]>; compactDates: string[]; markingOptions: boolean; optionPoints: OptionPoint[]; openExpiry: string | null };
 type OptionSnapshot = { instruments: OptionInstrument[]; summaries: Record<string, OptionSummary>; btcUsdIndex: number | null };
 const optionSessionKey = 'btc-graph:options-session-v1';
 const optionSnapshotKey = 'btc-graph:option-quotes-v1';
@@ -43,7 +42,7 @@ const readOptionSession = (): OptionSession | null => {
   try {
     const value = JSON.parse(window.sessionStorage.getItem(optionSessionKey) ?? 'null');
     if (!value || typeof value.selectedStrikes !== 'object' || !value.selectedStrikes || !Array.isArray(value.compactDates) || !Array.isArray(value.optionPoints) || typeof value.markingOptions !== 'boolean' || (value.openExpiry !== null && typeof value.openExpiry !== 'string')) return null;
-    return value as OptionSession;
+    return { ...value, optionPoints: restoreOptionPoints(value.optionPoints) } as OptionSession;
   } catch { return null; }
 };
 const positionStrikeMenu = (menu: HTMLElement, summary: HTMLElement) => {
@@ -51,13 +50,66 @@ const positionStrikeMenu = (menu: HTMLElement, summary: HTMLElement) => {
   menu.style.left = `${Math.max(6, Math.min(summary.getBoundingClientRect().left, window.innerWidth - width - 6))}px`;
 };
 
+function BitcoinQuote() {
+  const [quote, setQuote] = useState<{ price: number; change: number | null } | null>(null);
+  useEffect(() => {
+    let active = true, attempts = 0;
+    let socket: WebSocket | undefined;
+    let retryTimer: number | undefined;
+    let watchdog: number | undefined;
+    const connect = () => {
+      let lastMessage = Date.now();
+      socket = new WebSocket('wss://www.deribit.com/ws/api/v2');
+      socket.onopen = () => {
+        lastMessage = Date.now();
+        socket?.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'public/set_heartbeat', params: { interval: 30 } }));
+        socket?.send(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'public/subscribe', params: { channels: ['ticker.BTC-PERPETUAL.100ms'] } }));
+      };
+      socket.onmessage = event => {
+        try {
+          const message = JSON.parse(String(event.data));
+          if (message.error) { socket?.close(); return; }
+          if (message.method === 'heartbeat' && message.params?.type === 'test_request') {
+            socket?.send(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'public/test', params: {} }));
+            return;
+          }
+          if (message.method !== 'subscription' || message.params?.channel !== 'ticker.BTC-PERPETUAL.100ms') return;
+          const data = message.params.data;
+          if (typeof data?.last_price !== 'number' || !Number.isFinite(data.last_price) || data.last_price <= 0) return;
+          const change = data.stats?.price_change;
+          lastMessage = Date.now();
+          attempts = 0;
+          setQuote({ price: data.last_price, change: typeof change === 'number' && Number.isFinite(change) ? change : null });
+        } catch { socket?.close(); }
+      };
+      socket.onerror = () => socket?.close();
+      socket.onclose = () => {
+        window.clearInterval(watchdog);
+        if (!active) return;
+        setQuote(null);
+        retryTimer = window.setTimeout(connect, Math.min(30000, 2000 * 2 ** Math.min(attempts++, 4)));
+      };
+      watchdog = window.setInterval(() => { if (Date.now() - lastMessage > 60000) socket?.close(); }, 5000);
+    };
+    connect();
+    return () => { active = false; window.clearTimeout(retryTimer); window.clearInterval(watchdog); socket?.close(); };
+  }, []);
+  const change = quote?.change;
+  const direction = change == null || change === 0 ? 'neutral' : change > 0 ? 'up' : 'down';
+  return <span className="bitcoin-quote" title="BTC-PERPETUAL · Deribit · variação nas últimas 24 horas" aria-label={quote ? `BTC perpetual, ${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(quote.price)} dólares, variação em 24 horas ${change == null ? 'indisponível' : `${change.toFixed(2)} por cento`}` : 'Cotação BTC perpetual indisponível'}>
+    <span className={`bitcoin-change ${direction}`}><span aria-hidden="true">{direction === 'up' ? '▲' : direction === 'down' ? '▼' : '–'}</span> {change == null ? '—' : `${new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' }).format(change)}%`}</span>
+    <span className="bitcoin-price">{quote ? new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(quote.price) : '—'}</span>
+  </span>;
+}
+
 export default function App() {
   const [initialOptions] = useState(readOptionSession);
   const [initialSnapshot] = useState(readOptionSnapshot);
   const [selectedStrikes, setSelectedStrikes] = useState<Record<string, string[]>>(initialOptions?.selectedStrikes ?? {});
   const [compactDates, setCompactDates] = useState<string[]>(initialOptions?.compactDates ?? []);
   const [markingOptions, setMarkingOptions] = useState(initialOptions?.markingOptions ?? false);
-  const [optionPoints, setOptionPoints] = useState<AppOptionPoint[]>(() => (initialOptions?.optionPoints ?? []).map(point => ({ ...point, contracts: point.contracts.map(contract => ({ ...contract, quote_currency: contract.instrument_name.startsWith('BTC_USDC-') ? 'USDC' : 'BTC', state: contract.state === 'error' ? 'loading' : contract.state })) })));
+  const [optionPoints, setOptionPoints] = useState<OptionPoint[]>(initialOptions?.optionPoints ?? []);
+  const projectionRequests = useRef(new Map<string, AbortController>());
   const [optionInstruments, setOptionInstruments] = useState<OptionInstrument[]>(initialSnapshot?.instruments ?? []);
   const [optionSummariesByName, setOptionSummariesByName] = useState<Record<string, OptionSummary>>(initialSnapshot?.summaries ?? {});
   const [btcUsdIndex, setBtcUsdIndex] = useState<number | null>(initialSnapshot?.btcUsdIndex ?? null);
@@ -133,33 +185,61 @@ export default function App() {
     return () => { active = false; window.clearTimeout(timer); socket?.close(); };
   }, [openExpiry]);
   useEffect(() => {
-    const date = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
-    const today = date.format(new Date());
-    const hasOpenPoint = optionPoints.some(point => date.format(new Date(point.time * 1000)) === today || point.contracts.some(contract => contract.state === 'error'));
+    const now = Date.now() / 1000;
+    const hasOpenPoint = optionPoints.some(point => point.kind === 'historical' && ((optionCandleEnd(point.time, point.resolution) ?? 0) > now || point.contracts.some(contract => contract.state === 'error')));
     if (!hasOpenPoint) return;
     const timer = window.setInterval(() => setOptionRefreshTick(value => value + 1), 15000);
     return () => window.clearInterval(timer);
-  }, [optionPoints, timeZone]);
+  }, [optionPoints]);
   useEffect(() => {
     if (!layoutReady) return;
     let active = true;
     const refreshOpenPoints = optionRefreshTick > lastOptionRefreshTick.current;
     if (refreshOpenPoints) lastOptionRefreshTick.current = optionRefreshTick;
-    const date = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
-    const today = date.format(new Date());
-    for (const point of optionPoints) for (const contract of point.contracts) {
-      const dayIsOpen = date.format(new Date(point.time * 1000)) === today;
-      if (contract.state !== 'loading' && contract.daily_timezone === timeZone && !((dayIsOpen || contract.state === 'error') && refreshOpenPoints)) continue;
-      void optionCandle(contract.instrument_name, point.time, timeZone).then(result => {
-        if (!active) return;
-        setOptionPoints(current => current.map(item => item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: result.status, high: result.high, low: result.low, daily_timezone: timeZone } : row) }));
-      }).catch(() => {
-        if (!active) return;
-        setOptionPoints(current => current.map(item => item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: 'error', daily_timezone: timeZone } : row) }));
-      });
+    const now = Date.now() / 1000;
+    for (const point of optionPoints) {
+      if (point.kind !== 'historical') continue;
+      for (const contract of point.contracts) {
+        const candleIsOpen = (optionCandleEnd(point.time, point.resolution) ?? 0) > now;
+        if (contract.state !== 'loading' && contract.candle_version === 1 && !((candleIsOpen || contract.state === 'error') && refreshOpenPoints)) continue;
+        void optionCandle(contract.instrument_name, point.time, point.resolution).then(result => {
+          if (!active) return;
+          setOptionPoints(current => current.map(item => item.kind !== 'historical' || item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: result.status, high: result.high, low: result.low, candle_version: 1 } : row) }));
+        }).catch(() => {
+          if (!active) return;
+          setOptionPoints(current => current.map(item => item.kind !== 'historical' || item.id !== point.id ? item : { ...item, contracts: item.contracts.map(row => row.instrument_name === contract.instrument_name ? { ...row, state: 'error', high: null, low: null, candle_version: 1 } : row) }));
+        });
+      }
     }
     return () => { active = false; };
-  }, [optionPoints, optionRefreshTick, timeZone, layoutReady]);
+  }, [optionPoints, optionRefreshTick, layoutReady]);
+  useEffect(() => {
+    const requests = projectionRequests.current;
+    for (const [id, controller] of requests) {
+      if (!optionPoints.some(point => point.id === id && point.kind === 'projection')) { controller.abort(); requests.delete(id); }
+    }
+    if (!layoutReady) return;
+    for (const point of optionPoints) {
+      if (point.kind !== 'projection' || !point.contracts.some(row => row.state === 'loading') || requests.has(point.id)) continue;
+      const controller = new AbortController();
+      requests.set(point.id, controller);
+      void optionProjection(point.contracts.map(row => row.instrument_name), point.time, point.price, controller.signal).then(result => {
+        if (controller.signal.aborted) return;
+        setOptionPoints(current => current.map(item => item.kind !== 'projection' || item.id !== point.id
+          || item.time !== point.time || item.price !== point.price ? item : { ...item,
+          contracts: item.contracts.map(row => ({ ...row, ...result.contracts.find(value => value.instrument_name === row.instrument_name)! })) }));
+      }).catch(error => {
+        if (controller.signal.aborted) return;
+        setOptionPoints(current => current.map(item => item.kind !== 'projection' || item.id !== point.id ? item : { ...item,
+          contracts: item.contracts.map(row => ({ ...row, state: 'error', estimate_btc: null, reference: null,
+            reason: error instanceof Error ? error.message : 'Projeção indisponível' })) }));
+      }).finally(() => { if (requests.get(point.id) === controller) requests.delete(point.id); });
+    }
+  }, [optionPoints, layoutReady]);
+  useEffect(() => {
+    const requests = projectionRequests.current;
+    return () => { for (const controller of requests.values()) controller.abort(); requests.clear(); };
+  }, []);
   useEffect(() => {
     const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') setMarkingOptions(false); };
     window.addEventListener('keydown', cancel);
@@ -331,9 +411,26 @@ export default function App() {
 
   if (!layout) return <main><div className="layout-loading" role="status">{layoutMessage}{layoutMessage !== 'Carregando layout…' && <button type="button" onClick={retryLoad}>Tentar novamente</button>}</div></main>;
 
+  const addOptionPoint = (point: OptionPointDraft) => {
+    const names = [...new Set(compactDates.flatMap(date => selectedStrikes[date] ?? []))];
+    const instruments = names.map(name => optionInstruments.find(item => item.instrument_name === name))
+      .filter((item): item is OptionInstrument => Boolean(item));
+    if (!instruments.length) return;
+    const contracts = instruments.map(item => ({ instrument_name: item.instrument_name, option_type: item.option_type,
+      strike: item.strike, quote_currency: item.settlement_currency, expiration_timestamp: item.expiration_timestamp }));
+    const common = { id: crypto.randomUUID(), resolution };
+    if (point.kind === 'projection') {
+      setOptionPoints(current => [...current, { ...point, ...common, model_version: 1,
+        contracts: contracts.map(row => ({ ...row, state: 'loading', estimate_btc: null, reason: null, reference: null })) }]);
+    } else {
+      setOptionPoints(current => [...current, { ...point, ...common,
+        contracts: contracts.map(row => ({ ...row, state: 'loading', high: null, low: null })) }]);
+    }
+  };
+
   return <main onPointerDown={(event) => { const target = event.target; if (selectedId && target instanceof window.Element && !target.closest('.drawing-settings, .drawing-hit, .drawing-rect, .drawing-handle')) setSelectedId(null); }}>
     <header>
-      <div className="identity"><strong>BITBOM</strong></div>
+      <div className="identity"><strong>BITBOM</strong><span className="identity-separator" aria-hidden="true" /><BitcoinQuote /></div>
       <nav className="expiry-tabs" aria-label="Datas de vencimento">
         {optionCatalogError && <button type="button" className="expiry-error" onClick={() => { setOptionCatalogError(''); setCatalogRetry(value => value + 1); }}>Opções indisponíveis · tentar novamente</button>}
         {expiryDates.map(timestamp => {
@@ -352,22 +449,27 @@ export default function App() {
             <div ref={element => { const summary = element?.previousElementSibling; if (element && openExpiry === date && summary instanceof window.HTMLElement) positionStrikeMenu(element, summary); }} className={`strike-menu${compact ? ' strike-menu-compact' : ''}`} aria-label={`Strikes de ${label}`}>
               {compact ? <div className="strike-selection" aria-label="Strikes selecionados">
                 {choices.map(name => <span key={name} className="strike-selection-item"><span aria-hidden="true">✓</span> {displayContract(name)}</span>)}
+                <button type="button" className="strike-add" aria-label="Adicionar pontos ao gráfico" aria-pressed={markingOptions} title="Adicionar pontos ao gráfico" onClick={() => { setDrawingTool(null); setSelectedId(null); setMarkingOptions(true); }}>+</button>
                 <button type="button" className="strike-clear" aria-label="Limpar seleção de strikes" title="Limpar seleção" onClick={event => { setSelectedStrikes(current => ({ ...current, [date]: [] })); setCompactDates(current => current.filter(item => item !== date)); setMarkingOptions(false); if (optionPoints.some(point => point.id === selectedId)) setSelectedId(null); setOptionPoints([]); const details = event.currentTarget.closest('details'); if (details) details.open = false; }}>×</button>
               </div> : <>
               {optionCatalogError && <div className="strike-error" role="alert">{optionCatalogError}</div>}
               {optionSummaryError && <div className="strike-error" role="status">{optionSummaryError}</div>}
               <div className="strike-menu-table"><table>
                 <thead><tr><th scope="col">C</th><th scope="col" className="quote-bid" aria-label="Bid da call em BTC">Bid</th><th scope="col" className="quote-ask" aria-label="Ask da call em BTC">Ask</th><th scope="col">Price</th><th scope="col" className="quote-bid" aria-label="Bid da put em BTC">Bid</th><th scope="col" className="quote-ask" aria-label="Ask da put em BTC">Ask</th><th scope="col">P</th></tr></thead>
-                <tbody>{strikes.map(strike => {
+                <tbody>{strikes.map((strike, index) => {
                   const call = bySide.get(`call:${strike}`), put = bySide.get(`put:${strike}`);
                   const callQuote = call ? optionSummariesByName[call.instrument_name] : undefined, putQuote = put ? optionSummariesByName[put.instrument_name] : undefined;
                   const quoteClass = (side: 'bid' | 'ask', instrument: OptionInstrument | undefined, quote: OptionSummary | undefined) => `quote-${side}${instrument && quote && !freshOptionNames.has(instrument.instrument_name) ? ' quote-cached' : ''}`;
                   const quoteTitle = (instrument: OptionInstrument | undefined, quote: OptionSummary | undefined) => instrument && quote && !freshOptionNames.has(instrument.instrument_name) ? 'Última cotação armazenada; aguardando atualização.' : undefined;
                   const price = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 8 }).format(strike);
+                  const nextStrike = strikes[index + 1];
+                  const showIndex = btcUsdIndex !== null && (index === 0 && btcUsdIndex < strike || nextStrike !== undefined && btcUsdIndex >= strike && btcUsdIndex < nextStrike || nextStrike === undefined && btcUsdIndex >= strike);
+                  const markerTop = btcUsdIndex !== null && index === 0 && btcUsdIndex < strike ? '0%' : '100%';
+                  const outside = btcUsdIndex !== null && (btcUsdIndex < strikes[0] || btcUsdIndex > strikes[strikes.length - 1]);
                   return <tr key={strike}>
                   <td>{call && <input type="checkbox" aria-label={`Call ${price}`} checked={choices.includes(call.instrument_name)} onChange={() => toggleStrike(date, call.instrument_name)} />}</td>
                   <td className={quoteClass('bid', call, callQuote)} title={quoteTitle(call, callQuote)}>{formatOptionValue(callQuote?.bid_price, call?.settlement_currency, btcUsdIndex)}</td><td className={quoteClass('ask', call, callQuote)} title={quoteTitle(call, callQuote)}>{formatOptionValue(callQuote?.ask_price, call?.settlement_currency, btcUsdIndex)}</td>
-                  <td>{price}</td>
+                  <td>{price}{showIndex && <span className="strike-index-line" style={{ top: markerTop }} aria-label={`Índice BTC/USD: ${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(btcUsdIndex)}${outside ? ', fora da faixa de strikes' : ''}`} title={`Último índice BTC/USD disponível${outside ? ' · fora da faixa de strikes' : ''}`}><span className="strike-index-value">{outside ? (btcUsdIndex < strikes[0] ? '‹ ' : '› ') : ''}{new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(btcUsdIndex)}</span></span>}</td>
                   <td className={quoteClass('bid', put, putQuote)} title={quoteTitle(put, putQuote)}>{formatOptionValue(putQuote?.bid_price, put?.settlement_currency, btcUsdIndex)}</td><td className={quoteClass('ask', put, putQuote)} title={quoteTitle(put, putQuote)}>{formatOptionValue(putQuote?.ask_price, put?.settlement_currency, btcUsdIndex)}</td>
                   <td>{put && <input type="checkbox" aria-label={`Put ${price}`} checked={choices.includes(put.instrument_name)} onChange={() => toggleStrike(date, put.instrument_name)} />}</td>
                 </tr>; })}</tbody>
@@ -416,7 +518,7 @@ export default function App() {
           <button type="button" aria-label="Excluir desenho" title="Excluir desenho" onClick={deleteSelected}><svg className="drawing-delete-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></svg></button>
         </div>;
       })()}
-      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={(point) => { const names = compactDates.flatMap(date => selectedStrikes[date] ?? []); const contracts = names.map(name => optionInstruments.find(item => item.instrument_name === name)).filter((item): item is OptionInstrument => Boolean(item)).map(item => ({ instrument_name: item.instrument_name, option_type: item.option_type, strike: item.strike, quote_currency: item.settlement_currency, state: 'loading' as const, high: null, low: null })); if (contracts.length) setOptionPoints(current => [...current, { ...point, id: crypto.randomUUID(), resolution, contracts }]); }} selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
+      <BtcChart onDeleteOptionPoint={(id) => { setOptionPoints(points => points.filter(point => point.id !== id)); setSelectedId(current => current === id ? null : current); }} markingOptions={markingOptions} optionPoints={optionPoints} onOptionPoint={addOptionPoint} selectedId={selectedId} onSelect={setSelectedId} data={data} resolution={resolution} timeZone={timeZone} onOlder={older} drawingTool={drawingTool} onDrawingComplete={() => setDrawingTool(null)} drawings={layout.drawings} onDrawingsChange={updateDrawings} historyAction={historyAction} />
       <div className="status-indicators" aria-label="Status das conexões">
       <span tabIndex={0} className={`connection ${connection}`} title={`${connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'} — ${connection === 'live' && lastUpdate ? `Última atualização recebida: ${stamp(lastUpdate / 1000, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : page ? `Referência: ${stamp(page.last_closed_end, timeZone)} ${timeZone === 'UTC' ? 'UTC' : 'Brasília'}` : 'Aguardando dados'}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6m0 12h18M6 14l4-4 3 3 6-7"/></svg><span className="status-text">{connection === 'live' ? 'Ao vivo · Deribit' : connection === 'waiting' ? 'Conectando à Deribit' : 'Desconectado · tentando reconectar'}</span></span>
       </div>

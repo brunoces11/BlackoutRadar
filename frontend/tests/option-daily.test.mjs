@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import process from 'node:process';
+import { URL } from 'node:url';
 import { build } from 'esbuild';
 
-test('consulta uma vez por contrato e dia, respeitando o fuso', async () => {
+test('consulta e cache respeitam contrato, início e resolução do candle', async () => {
   const bundle = await build({ entryPoints: ['src/api.ts'], bundle: true, write: false, platform: 'node', format: 'cjs' });
   const require = createRequire(import.meta.url);
   const Module = require('node:module');
@@ -14,18 +16,26 @@ test('consulta uma vez por contrato e dia, respeitando o fuso', async () => {
   const calls = [];
   globalThis.fetch = async url => {
     calls.push(new URL(url, 'http://localhost'));
-    return { ok: true, json: async () => ({ status: 'ok', start: 1, end: 2, high: 0.4, low: 0.2 }) };
+    const params = calls.at(-1).searchParams;
+    const start = Number(params.get('inicio'));
+    const resolution = params.get('resolucao');
+    return { ok: true, json: async () => ({ instrument_name: params.get('instrumento'), status: 'ok', start, end: start + (resolution === '1H' ? 3600 : 86400), high: start === a ? 0.4 : 0.8, low: 0.2 }) };
   };
   const a = Date.UTC(2025, 0, 1, 12) / 1000;
   const b = Date.UTC(2025, 0, 1, 18) / 1000;
-  const first = await compiled.exports.optionCandle('BTC-1JAN27-30000-C', a, 'UTC');
-  const second = await compiled.exports.optionCandle('BTC-1JAN27-30000-C', b, 'UTC');
+  const first = await compiled.exports.optionCandle('BTC-1JAN27-30000-C', a, '1H');
+  const second = await compiled.exports.optionCandle('BTC-1JAN27-30000-C', b, '1H');
   assert.equal(first.high, 0.4);
+  assert.equal(second.high, 0.8);
   assert.equal(second.low, 0.2);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].pathname, '/api/opcoes/diario');
-  assert.equal(calls[0].searchParams.get('fuso'), 'UTC');
-  await compiled.exports.optionCandle('BTC-1JAN27-30000-C', b, 'America/Sao_Paulo');
   assert.equal(calls.length, 2);
-  assert.equal(calls[1].searchParams.get('fuso'), 'America/Sao_Paulo');
+  assert.equal(calls[0].pathname, '/api/opcoes/candle');
+  assert.equal(calls[0].searchParams.get('inicio'), String(a));
+  assert.equal(calls[0].searchParams.get('resolucao'), '1H');
+  await compiled.exports.optionCandle('BTC-1JAN27-30000-C', a, '1H');
+  assert.equal(calls.length, 2);
+  await compiled.exports.optionCandle('BTC-1JAN27-30000-P', a, '1H');
+  await compiled.exports.optionCandle('BTC-1JAN27-30000-C', a, '1D');
+  assert.equal(calls.length, 4);
+  await assert.rejects(compiled.exports.optionCandle('BTC-1JAN27-30000-C', a, 'inválido'));
 });

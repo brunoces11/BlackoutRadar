@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { CandlestickSeries, ColorType, createChart, CrosshairMode, TickMarkType, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
-import type { Drawing, DrawingTool } from './api';
+import { CandlestickSeries, LineSeries, ColorType, createChart, CrosshairMode, TickMarkType, type CandlestickData, type ISeriesApi, type Time, type UTCTimestamp } from 'lightweight-charts';
+import type { Drawing, DrawingTool, Resolution } from './api';
+import type { OptionPoint, OptionPointDraft } from './optionPoints';
+import { BUCKETS } from './live';
 import { formatBtc } from './formatBtc';
 
 const priceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
@@ -8,15 +10,16 @@ const optionPriceFormatter = new Intl.NumberFormat('pt-BR', { maximumFractionDig
 
 type Anchor = { time: number; price: number };
 type Projection = { id: string; tool: DrawingTool; x1: number; y1: number; x2: number; y2: number; width: number; height: number; change: number | null };
-type OptionPoint = { id: string; time: number; price: number; resolution: string; contracts: { instrument_name: string; option_type: 'call' | 'put'; strike: number; quote_currency: string; state: 'loading' | 'ok' | 'no_data' | 'error'; high: number | null; low: number | null }[]; placement: 'above' | 'below'; candleEdge: number };
-type Props = { onDeleteOptionPoint: (id: string) => void; markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: { time: number; price: number; placement: 'above' | 'below'; candleEdge: number }) => void; data: CandlestickData<UTCTimestamp>[]; resolution: string; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void; historyAction?: number };
+type Props = { onDeleteOptionPoint: (id: string) => void; markingOptions: boolean; optionPoints: OptionPoint[]; onOptionPoint: (point: OptionPointDraft) => void; data: CandlestickData<UTCTimestamp>[]; resolution: Resolution; timeZone: string; onOlder: () => void; drawingTool: DrawingTool | null; onDrawingComplete: () => void; drawings: Drawing[]; onDrawingsChange: (update: (drawings: Drawing[]) => Drawing[]) => void; selectedId: string | null; onSelect: (id: string | null) => void; historyAction?: number };
 
-function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeScale']>, candles: CandlestickData<UTCTimestamp>[], time: number): number | null {
+function timeCoordinate(scale: ReturnType<ReturnType<typeof createChart>['timeScale']>, candles: CandlestickData<UTCTimestamp>[], time: number, futureStep?: number): number | null {
   if (candles.length < 2) return null;
   let low = 0, high = candles.length - 1;
   while (low < high) { const mid = Math.floor((low + high) / 2); if (candles[mid].time < time) low = mid + 1; else high = mid; }
   const right = Math.max(1, low), left = right - 1;
-  const logical = left + (time - candles[left].time) / (candles[right].time - candles[left].time);
+  const last = candles[candles.length - 1];
+  const logical = futureStep && time > last.time ? candles.length - 1 + (time - last.time) / futureStep
+    : left + (time - candles[left].time) / (candles[right].time - candles[left].time);
   const index = Math.floor(logical), fraction = logical - index;
   const x = scale.logicalToCoordinate(index as import('lightweight-charts').Logical);
   if (x === null || fraction === 0) return x;
@@ -41,9 +44,17 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
   const createGesture = useRef<{ pointer: number; x: number; y: number } | null>(null);
   const drawingsRef = useRef(drawings);
   const dataForDrawings = useRef(data);
+  const resolutionRef = useRef(resolution);
+  resolutionRef.current = resolution;
+  const futureSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const futureEnd = useRef(0);
+  const extendFuture = useRef<(to?: number) => void>(() => {});
+  const lastPriceRange = useRef<{ from: number; to: number } | null>(null);
+  const frozeFuturePrice = useRef(false);
   const [projected, setProjected] = useState<Projection[]>([]);
   const pointsRef = useRef(optionPoints);
   const [projectedPoints, setProjectedPoints] = useState<{ id: string; x: number; y: number; left: number; top: number }[]>([]);
+  const [pointOrder, setPointOrder] = useState<Record<string, number>>({});
   pointsRef.current = optionPoints;
   toolRef.current = drawingTool;
   drawingsRef.current = drawings;
@@ -90,6 +101,21 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       localization: { locale: 'pt-BR', priceFormatter: (price: number) => priceFormatter.format(price) },
     });
     const series = chart.addSeries(CandlestickSeries, { upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350' });
+    // Only times: no prices or OHLC are manufactured for future navigation.
+    const future = chart.addSeries(LineSeries, { visible: false, priceScaleId: 'future-time', lastValueVisible: false, priceLineVisible: false, autoscaleInfoProvider: () => null });
+    futureSeriesRef.current = future;
+    extendFuture.current = (to = 0) => {
+      const candles = dataForDrawings.current;
+      if (!candles.length) return;
+      const last = candles[candles.length - 1].time;
+      const step = BUCKETS[resolutionRef.current][0];
+      // Bound allocation while allowing the time scale itself to keep scrolling.
+      const needed = last + Math.min(100000, Math.max(512, Math.ceil(to - (candles.length - 1)) + 256)) * step;
+      if (needed <= futureEnd.current) return;
+      futureEnd.current = needed;
+      const count = Math.ceil((needed - last) / step);
+      future.setData(Array.from({ length: count }, (_, index) => ({ time: (last + (index + 1) * step) as UTCTimestamp })));
+    };
     chartRef.current = chart;
     seriesRef.current = series;
     let altPressed = false;
@@ -109,6 +135,13 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     const onRange = () => {
       const range = chart.timeScale().getVisibleLogicalRange();
       if (range && range.from < 250) onOlderRef.current();
+      if (range) {
+        extendFuture.current(range.to);
+        const scale = chart.priceScale('right');
+        if (range.from > dataForDrawings.current.length - 1 && lastPriceRange.current) {
+          if (scale.options().autoScale) { frozeFuturePrice.current = true; scale.setAutoScale(false); scale.setVisibleRange(lastPriceRange.current); }
+        } else if (frozeFuturePrice.current) { frozeFuturePrice.current = false; scale.setAutoScale(true); }
+      }
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     let frame: number;
@@ -129,8 +162,11 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       const serialized = JSON.stringify(next);
       if (serialized !== previousProjection) { previousProjection = serialized; setProjected(next); }
       const pane = chart.paneSize();
+      const priceRange = chart.priceScale('right').getVisibleRange();
+      if (priceRange) lastPriceRange.current = priceRange;
       const points = pointsRef.current.flatMap(point => {
-        const x = timeCoordinate(chart.timeScale(), candles, point.time), y = series.priceToCoordinate(point.price), edge = series.priceToCoordinate(point.candleEdge);
+        const x = timeCoordinate(chart.timeScale(), candles, point.time, point.kind === 'projection' ? BUCKETS[resolutionRef.current][0] : undefined), y = series.priceToCoordinate(point.price);
+        const edge = point.kind === 'projection' ? y : series.priceToCoordinate(point.candleEdge);
         if (x === null || y === null || edge === null || x < 0 || x >= pane.width || y < 0 || y >= pane.height) return [];
         const gap = Math.max(5, (point.placement === 'above' ? y - edge : edge - y) + 5);
         const box = pointBoxes.current.get(point.id);
@@ -156,6 +192,10 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
+      futureSeriesRef.current = null;
+      futureEnd.current = 0;
+      lastPriceRange.current = null;
+      frozeFuturePrice.current = false;
       previous.current = { resolution: '', first: 0, length: 0 };
     };
   }, []);
@@ -184,8 +224,19 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       (data.length === old.length + 1 && !!old.lastItem && data[data.length - 2] === old.lastItem && last.time > old.lastItem.time)
     );
     previous.current = { resolution, first: data[0].time, length: data.length, firstItem: data[0], lastItem: last, penultimateItem: data[data.length - 2] };
+    if (old.resolution !== resolution || !old.length) {
+      futureEnd.current = 0;
+      futureSeriesRef.current?.setData([]);
+      if (frozeFuturePrice.current) chart.priceScale('right').setAutoScale(true);
+      frozeFuturePrice.current = false;
+    }
     if (incremental) series.update(last);
     else series.setData(data);
+    // Rebuild the time-only suffix as real bars arrive; keep indices aligned.
+    if (!incremental || old.lastItem?.time !== last.time) {
+      futureEnd.current = 0;
+      extendFuture.current(range?.to);
+    }
     if (isPrepend && range) {
       const added = data.length - old.length;
       chart.timeScale().setVisibleLogicalRange({ from: range.from + added, to: range.to + added });
@@ -217,12 +268,23 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     event.preventDefault(); event.stopPropagation();
     const candle = candles[index];
     const convertedPrice = seriesRef.current.coordinateToPrice(y);
+    const scale = chartRef.current.timeScale();
+    const here = scale.logicalToCoordinate(logical), before = scale.logicalToCoordinate((logical - 1) as import('lightweight-charts').Logical);
+    const fraction = here !== null && before !== null && here !== before ? logical + (x - here) / (here - before) : logical;
+    const futureTime = candles[candles.length - 1].time + (fraction - (candles.length - 1)) * BUCKETS[resolution][0];
+    if (fraction > candles.length - 1 && futureTime > Date.now() / 1000) {
+      if (convertedPrice === null || !Number.isFinite(convertedPrice) || convertedPrice <= 0) return;
+      onSelect(null);
+      onOptionPoint({ kind: 'projection', time: Math.round(futureTime), price: convertedPrice, placement: y < chartRef.current.paneSize().height / 2 ? 'below' : 'above' });
+      return;
+    }
+    if (fraction > candles.length - 0.5) return;
     const price = convertedPrice !== null && Number.isFinite(convertedPrice) && convertedPrice > 0 ? convertedPrice : (candle.high + candle.low) / 2;
     const placement = convertedPrice !== null && Number.isFinite(convertedPrice)
       ? (convertedPrice >= (candle.high + candle.low) / 2 ? 'above' : 'below')
       : (y <= chartRef.current.paneSize().height / 2 ? 'above' : 'below');
     onSelect(null);
-    onOptionPoint({ time: candle.time, price, placement, candleEdge: placement === 'above' ? candle.high : candle.low });
+    onOptionPoint({ kind: 'historical', time: candle.time, price, placement, candleEdge: placement === 'above' ? candle.high : candle.low });
   };
   const createDrawing = (tool: DrawingTool, first: Anchor, second: Anchor): Drawing => ({ id: crypto.randomUUID(), tool, first, second, color: '#7db5ff', opacity: 100, line_width: 1, line_style: 'solid' });
   const commit = (item: Drawing) => { onDrawingsChange(current => [...current, item]); draft.current = null; setPreview(null); completeRef.current(); };
@@ -286,6 +348,14 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
     if (x1 !== null && x2 !== null && y1 !== null && y2 !== null) { const pane = chartRef.current.paneSize(); const p = { id: temporary.id, tool: temporary.tool, x1, y1, x2, y2, width: pane.width, height: pane.height, change: (temporary.second.price / temporary.first.price - 1) * 100 }; const index = projections.findIndex(item => item.id === temporary.id); if (index < 0) projections.push(p); else projections[index] = p; }
   }
   const pane = chartRef.current?.paneSize();
+  const selectPoint = (id: string) => {
+    setPointOrder(current => {
+      const next = Object.fromEntries(Object.entries(current).filter(([item]) => optionPoints.some(point => point.id === item)));
+      next[id] = Object.values(current).reduce((highest, value) => Math.max(highest, value), 0) + 1;
+      return next;
+    });
+    onSelect(id);
+  };
   return <div className="chart" aria-label="Gráfico de candles BTC perpetual">
     <div className={`chart-inner${drawingTool || markingOptions ? ' drawing-active' : ''}`} ref={container} onPointerDown={() => { if (!drawingTool) onSelect(null); }} />
     <svg ref={svgRef} className="drawing-layer" onPointerDown={startCreate} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { gesture.current = null; createGesture.current = null; movingRef.current = null; setMoving(null); }}>
@@ -306,25 +376,32 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       })}
       {markingOptions && pane && <rect className="drawing-input option-point-input" x="0" y="0" width={pane.width} height={pane.height} fill="transparent" onPointerDown={placeOptionPoint} />}
     </svg>
-    {projectedPoints.map(position => {
+    <div className="option-point-layer">{projectedPoints.map(position => {
       const point = optionPoints.find(item => item.id === position.id); if (!point) return null;
-      return <div className="option-point" key={point.id} style={{ left: position.x, top: position.y }}>
+      return <div className="option-point" key={point.id} style={{ left: position.x, top: position.y, zIndex: pointOrder[point.id] ?? 0 }}>
         <span className="option-point-dot" />
-        <div ref={element => { if (element) pointBoxes.current.set(point.id, element); else pointBoxes.current.delete(point.id); }} className={`option-point-box${selectedId === point.id ? ' selected' : ''}`} onPointerDown={event => { if (event.button === 0) { event.stopPropagation(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }} style={{ left: position.left, top: position.top, maxWidth: Math.max(0, (pane?.width ?? 0) - 20) }}>
-          <div className="option-point-content" style={{ maxHeight: Math.max(0, Math.min(190, (pane?.height ?? 0) - 22)) }} role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); onSelect(point.id); } }}>
-            <table aria-label="Máximas e mínimas dos contratos"><tbody>{point.contracts.map(contract => {
+        <div ref={element => { if (element) pointBoxes.current.set(point.id, element); else pointBoxes.current.delete(point.id); }} className={`option-point-box${selectedId === point.id ? ' selected' : ''}`} onPointerDown={event => { if (event.button === 0) { event.stopPropagation(); if (toolRef.current) completeRef.current(); selectPoint(point.id); } }} style={{ left: position.left, top: position.top, maxWidth: Math.max(0, (pane?.width ?? 0) - 20) }}>
+          <div className="option-point-content" style={{ maxHeight: Math.max(0, Math.min(190, (pane?.height ?? 0) - 22)) }} role="button" tabIndex={0} aria-label="Selecionar card de contratos" aria-pressed={selectedId === point.id} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (toolRef.current) completeRef.current(); selectPoint(point.id); } }}>
+            {point.kind === 'projection' ? <>
+              <div className="option-scenario-heading"><strong>Estimativa · BTC</strong><span>{new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'medium' }).format(new Date(point.time * 1000))}</span><span>BTC hipotético: {new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 }).format(point.price)}</span></div>
+              <table aria-label="Estimativas dos contratos em BTC"><tbody>{point.contracts.map(contract => {
+                const ref = contract.reference;
+                const title = ref ? `${contract.instrument_name} · IV ${(ref.iv_decimal * 100).toFixed(2)}% mantida · referência ${new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'medium' }).format(new Date(ref.time * 1000))} · base forward/índice constante` : contract.reason ?? 'Calculando com referências da Deribit';
+                return <tr key={contract.instrument_name} title={title}><td>{contract.option_type === 'put' ? 'P' : 'C'}</td><td>{priceFormatter.format(contract.strike)}</td><td aria-label="Valor estimado em BTC">{contract.state === 'ok' && contract.estimate_btc !== null ? formatBtc(contract.estimate_btc) : contract.state === 'loading' ? '…' : '—'}</td><td className="option-scenario-state">{contract.state === 'loading' ? 'Calculando' : contract.state === 'ok' ? `IV ${((ref?.iv_decimal ?? 0) * 100).toFixed(1)}%` : contract.reason ?? 'Indisponível'}</td></tr>;
+              })}</tbody></table>
+            </> : <table aria-label="Máximas e mínimas dos contratos"><tbody>{point.contracts.map(contract => {
               const fallback = contract.state === 'no_data' ? 's/d' : contract.state === 'error' ? 'erro' : '…';
               const format = (value: number) => contract.quote_currency === 'BTC' ? formatBtc(value) : optionPriceFormatter.format(value);
               const high = contract.state === 'ok' && contract.high !== null ? format(contract.high) : fallback;
               const low = contract.state === 'ok' && contract.low !== null ? format(contract.low) : fallback;
-              const status = contract.state === 'loading' ? 'Carregando' : contract.state === 'error' ? 'Dados indisponíveis' : contract.state === 'no_data' ? 'Sem dados históricos para este dia' : `Máxima e mínima do dia em ${contract.quote_currency}`;
+              const status = contract.state === 'loading' ? 'Carregando' : contract.state === 'error' ? 'Dados indisponíveis' : contract.state === 'no_data' ? 'Sem dados históricos para este candle' : `Máxima e mínima do candle em ${contract.quote_currency}`;
               return <tr key={contract.instrument_name} title={`${contract.instrument_name} · ${status}`}><td>{contract.option_type === 'put' ? 'P' : 'C'}</td><td>{priceFormatter.format(contract.strike)}</td><td aria-label={`Máxima ${high}`}><span className="option-high" aria-hidden="true">▲</span> {high}</td><td aria-label={`Mínima ${low}`}><span className="option-low" aria-hidden="true">▼</span> {low}</td></tr>;
-            })}</tbody></table>
+            })}</tbody></table>}
           </div>
           {selectedId === point.id && <button type="button" className="option-point-close" aria-label="Excluir card" title="Excluir card" onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onDeleteOptionPoint(point.id); }}>×</button>}
         </div>
       </div>;
-    })}
+    })}</div>
     {(spacePan || panDragging) && pane && <div className={`pan-layer${panDragging ? ' dragging' : ''}`} style={{ width: pane.width, height: pane.height }}
       onPointerDown={event => {
         if (!spacePan || event.button !== 0 || !chartRef.current) return;
@@ -338,10 +415,10 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
       }}
       onPointerMove={event => {
         const active = panGesture.current, chart = chartRef.current;
-        if (!active || active.pointer !== event.pointerId || !chart) return;
+        if (!spacePan || !active || active.pointer !== event.pointerId || !chart) return;
         const dx = event.clientX - active.x, dy = event.clientY - active.y;
         if (dx) { const shift = dx * (active.time.to - active.time.from) / active.width; chart.timeScale().setVisibleLogicalRange({ from: active.time.from - shift, to: active.time.to - shift }); }
-        if (dy) { const shift = dy * (active.price.to - active.price.from) / active.height; const scale = chart.priceScale('right'); scale.setAutoScale(false); scale.setVisibleRange({ from: active.price.from + shift, to: active.price.to + shift }); }
+        if (dy) { const shift = dy * (active.price.to - active.price.from) / active.height; const scale = chart.priceScale('right'); frozeFuturePrice.current = false; scale.setAutoScale(false); scale.setVisibleRange({ from: active.price.from + shift, to: active.price.to + shift }); }
       }}
       onPointerUp={event => { if (panGesture.current?.pointer === event.pointerId) { panGesture.current = null; setPanDragging(false); } }}
       onPointerCancel={() => { panGesture.current = null; setPanDragging(false); }} />}

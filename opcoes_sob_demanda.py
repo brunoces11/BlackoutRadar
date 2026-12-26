@@ -8,15 +8,24 @@ from datetime import datetime, time as hora, timedelta, timezone
 from urllib.parse import urlencode
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
+from threading import Lock
 
 import websockets
 from fastapi import WebSocketDisconnect
 
 from coleta_opcoes import consultar_catalogo, consultar_resumos
 from livros_opcoes import Livro, LivroInvalido
+from motor import cenario_put_inversa, preco_call_inversa
 
 _NOME = re.compile(r'BTC(?:_USDC)?-\d{1,2}[A-Z]{3}\d{2}-\d+(?:[d.]\d+)?-[PC]')
 _cache_catalogo = (0.0, None, None)
+_cache_ticker = (0.0, None)
+_ticker_lock = Lock()
+# Acquisition policy: two requests can each take up to 15 seconds. Reject
+# references older than that budget or separated by more than one request.
+PROJECAO_IDADE_MAX_MS = 30_000
+PROJECAO_DESVIO_MAX_MS = 15_000
+PROJECAO_RELOGIO_MAX_MS = 5_000
 
 
 def nome_valido(nome):
@@ -26,7 +35,7 @@ def nome_valido(nome):
 
 
 def publico(metodo, parametros, *, historico=False):
-    permitidos = {'get_instrument', 'get_last_trades_by_instrument', 'get_tradingview_chart_data'}
+    permitidos = {'get_instrument', 'get_last_trades_by_instrument', 'get_tradingview_chart_data', 'ticker'}
     if metodo not in permitidos:
         raise ValueError('Método não permitido')
     host = 'history.deribit.com' if historico else 'www.deribit.com'
@@ -117,6 +126,117 @@ def resumos(moeda):
     dados = consultar_resumos(itens)
     return {'resumos': [x for x in dados if isinstance(x, dict) and x.get('instrument_name') in nomes],
             'consultado_ms': int(time.time() * 1000)}
+
+
+def _ticker_projecao():
+    """Share a one-second BTC ticker snapshot; respect the public ticker limit."""
+    global _cache_ticker
+    with _ticker_lock:
+        if _cache_ticker[1] is None or time.monotonic() - _cache_ticker[0] >= 1:
+            dado = publico('ticker', {'instrument_name': 'BTC-PERPETUAL'})
+            _cache_ticker = (time.monotonic(), dado)
+        return _cache_ticker[1]
+
+
+def _numero_projecao(valor, nome, *, zero=False):
+    if (isinstance(valor, bool) or not isinstance(valor, (int, float))
+            or not math.isfinite(valor) or (valor < 0 if zero else valor <= 0)):
+        raise ValueError(f'{nome} ausente ou inválido')
+    return float(valor)
+
+
+def projetar_opcoes(instrumentos, instante, preco_btc):
+    """Frozen pre-expiry Black scenario, returning BTC per option contract."""
+    if not isinstance(instrumentos, list) or not 1 <= len(instrumentos) <= 100:
+        raise ValueError('Selecione de 1 a 100 contratos')
+    nomes = list(dict.fromkeys(nome_valido(nome) for nome in instrumentos))
+    instante = _numero_projecao(instante, 'Instante futuro')
+    preco = _numero_projecao(preco_btc, 'Preço hipotético BTC')
+    agora = time.time()
+    if not agora < instante <= 253402300799:
+        raise ValueError('O instante deve estar no futuro e dentro do calendário suportado')
+    catalogados = {item['instrument_name']: item for item in catalogo()['instrumentos']}
+    resultado = []
+    elegiveis = []
+    for nome in nomes:
+        item = catalogados.get(nome)
+        linha = {'instrument_name': nome, 'state': 'unavailable', 'estimate_btc': None,
+                 'reason': None, 'reference': None}
+        resultado.append(linha)
+        if item is None:
+            linha['reason'] = 'Contrato ausente do catálogo ativo'
+            continue
+        linha.update({key: item.get(key) for key in ('option_type', 'strike', 'expiration_timestamp')})
+        linha['quote_currency'] = item.get('settlement_currency')
+        if item.get('settlement_currency') != 'BTC' or item.get('quote_currency') != 'BTC':
+            linha.update(state='unsupported', reason='Projeção disponível para opções cotadas em BTC')
+        elif instante * 1000 >= item['expiration_timestamp']:
+            linha.update(state='out_of_range', reason='A data do cenário deve ser anterior ao vencimento')
+        else:
+            elegiveis.append((item, linha))
+    resposta = {'time': instante, 'price': preco, 'model_version': 1, 'contracts': resultado}
+    if not elegiveis:
+        return resposta
+    try:
+        dados = consultar_resumos([item for item, _ in elegiveis])
+        por_nome = {item['instrument_name']: item for item in dados
+                    if isinstance(item, dict) and isinstance(item.get('instrument_name'), str)}
+        ticker = _ticker_projecao()
+        if not isinstance(ticker, dict) or ticker.get('instrument_name') != 'BTC-PERPETUAL':
+            raise ValueError('Referência BTC perpetual inválida')
+        indice = _numero_projecao(ticker.get('index_price'), 'Índice BTC')
+        perpetual = _numero_projecao(ticker.get('last_price'), 'Preço BTC perpetual')
+        ticker_ms = ticker.get('timestamp')
+        if type(ticker_ms) is not int:
+            raise ValueError('Horário da referência BTC inválido')
+    except (OSError, RuntimeError, ValueError) as exc:
+        for _, linha in elegiveis:
+            linha['reason'] = str(exc)
+        return resposta
+    agora_ms = int(time.time() * 1000)
+    for item, linha in elegiveis:
+        try:
+            resumo = por_nome.get(item['instrument_name'], {})
+            resumo_ms = resumo.get('creation_timestamp')
+            if type(resumo_ms) is not int:
+                raise ValueError('Horário da referência da opção ausente')
+            for origem in (resumo_ms, ticker_ms):
+                if not -PROJECAO_RELOGIO_MAX_MS <= agora_ms - origem <= PROJECAO_IDADE_MAX_MS:
+                    raise ValueError('Referência de mercado desatualizada ou com relógio incompatível')
+            if abs(resumo_ms - ticker_ms) > PROJECAO_DESVIO_MAX_MS:
+                raise ValueError('Referências de mercado com horários incompatíveis')
+            forward = _numero_projecao(resumo.get('underlying_price'), 'Forward')
+            iv = _numero_projecao(resumo.get('mark_iv'), 'IV', zero=True) / 100
+            strike = _numero_projecao(item.get('strike'), 'Strike')
+            tamanho = _numero_projecao(item.get('contract_size'), 'Tamanho do contrato')
+            if tamanho != 1:
+                raise ValueError('Tamanho de contrato diferente de 1 BTC não suportado')
+            referencia = max(resumo_ms, ticker_ms) / 1000
+            if instante <= max(referencia, agora_ms / 1000):
+                linha.update(state='out_of_range')
+                raise ValueError('O instante do cenário já foi alcançado')
+            inicio = datetime.fromtimestamp(referencia, timezone.utc)
+            momento = datetime.fromtimestamp(instante, timezone.utc)
+            fim = datetime.fromtimestamp(item['expiration_timestamp'] / 1000, timezone.utc)
+            indice_cenario = preco * indice / perpetual
+            cenario = cenario_put_inversa(
+                indice_inicial_usd=indice, forward_inicial_usd=forward,
+                indice_cenario_usd=indice_cenario, strike_usd=strike,
+                iv_inicial_decimal=iv, instante_inicial=inicio,
+                instante_cenario=momento, vencimento=fim)
+            valor = cenario.valor if item['option_type'] == 'put' else preco_call_inversa(
+                indice_usd=indice_cenario, forward_usd=cenario.forward_cenario_usd,
+                strike_usd=strike, iv_decimal=iv, instante=momento, vencimento=fim)
+            linha.update(state='ok', estimate_btc=valor.btc, reference={
+                'time': referencia, 'index': indice, 'perpetual': perpetual, 'forward': forward,
+                'iv_decimal': iv, 'basis': cenario.base_continua_anual,
+                'scenario_index': indice_cenario, 'scenario_forward': cenario.forward_cenario_usd,
+                'summary_timestamp': resumo_ms, 'ticker_timestamp': ticker_ms,
+                'underlying_index': resumo.get('underlying_index'), 'contract_size': tamanho,
+            })
+        except (ValueError, OverflowError, OSError) as exc:
+            linha['reason'] = str(exc)
+    return resposta
 
 
 def negocios(instrumento, antes=None, limite=100):

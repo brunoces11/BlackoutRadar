@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import process from 'node:process';
 import { build } from 'esbuild';
 
 const bundle = await build({ entryPoints: ['src/formatBtc.ts'], bundle: true, write: false, platform: 'node', format: 'cjs' });

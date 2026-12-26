@@ -8,8 +8,8 @@
 .expiry-tab-menu > summary::-webkit-details-marker { display: none; }
 .expiry-tab-menu > summary:focus-visible { outline: 2px solid #7db5ff; outline-offset: -2px; }
 .expiry-tab-menu[open] { color: #e4ebf3; background: #223244; }
-.strike-menu { position: fixed; top: 32.4px; z-index: 10; display: flex; flex-direction: column; width: 440px; max-width: calc(100vw - 12px); height: calc(100vh - 32.4px); height: calc(100dvh - 32.4px); overflow: hidden; color: #dbe3ed; background: #17212e; border: 1px solid #36475a; border-radius: 0 4px 4px 4px; box-shadow: 0 6px 18px #0008; }
-.strike-menu-table { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.strike-menu { position: fixed; top: 32.4px; z-index: 10; display: flex; flex-direction: column; width: 440px; max-width: calc(100vw - 12px); height: auto; max-height: calc(100vh - 32.4px); max-height: calc(100dvh - 32.4px); overflow: hidden; color: #dbe3ed; background: #17212e; border: 1px solid #36475a; border-radius: 0 4px 4px 4px; box-shadow: 0 6px 18px #0008; }
+.strike-menu-table { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .strike-menu table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; font-size: 11px; }
 .strike-menu th, .strike-menu td { height: 25px; padding: 2px 3px; border-bottom: 1px solid #263647; }
 .strike-menu th { color: #aebac9; font-weight: 600; }
@@ -19,6 +19,9 @@
 .strike-menu th:first-child, .strike-menu th:last-child { width: 35px; }
 .strike-menu th + th, .strike-menu td + td { border-left: 1px solid #263647; }
 .strike-menu tbody tr:last-child td { border-bottom: 0; }
+.strike-menu-table tbody tr { position: relative; }
+.strike-index-line { position: absolute; z-index: 1; left: 0; right: 0; height: 1px; background: #ae6cf4; pointer-events: none; }
+.strike-index-value { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 1px 4px; color: #fff; background: #ae6cf4; font-size: 10px; font-weight: 600; line-height: 1; white-space: nowrap; }
 .strike-menu input { appearance: none; display: inline-grid; place-content: center; width: 13px; height: 13px; margin: 0; vertical-align: middle; background: #0c1016; border: 1px solid #657487; border-radius: 2px; cursor: pointer; }
 .strike-menu input:checked::after { content: ''; width: 4px; height: 7px; border: solid #40d693; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
 .strike-menu input:focus-visible { outline: 2px solid #7db5ff; outline-offset: 2px; }
@@ -29,7 +32,7 @@
 .strike-selection { display: flex; align-items: center; gap: 9px; padding: 3px 5px; font-size: 11px; white-space: nowrap; }
 .strike-selection-item { flex: 0 0 auto; }
 .strike-selection-item span { color: #40d693; }
-.strike-clear { flex: 0 0 auto; padding: 0 4px; color: #dbe3ed; font-size: 16px; line-height: 1; }
+.strike-clear, .strike-add { flex: 0 0 auto; padding: 0 4px; color: #dbe3ed; font-size: 16px; line-height: 1; }
 .options-overlay { position: fixed; inset: 0; z-index: 50; background: #000b; display: flex; align-items: center; justify-content: center; }
 .options-panel { width: min(1400px, 96vw); height: min(900px, 94vh); background: #101923; border: 1px solid #36475a; border-radius: 8px; display: flex; flex-direction: column; }
 .options-panel > header { display: flex; justify-content: space-between; height: 48px; flex: 0 0 48px; }
@@ -48,8 +51,14 @@
 html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; }
 main { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 header { height: 32.4px; flex: 0 0 32.4px; display: flex; align-items: center; gap: 25px; padding: 0 22px; border-bottom: 1px solid #202a36; }
-.identity { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #8290a1; white-space: nowrap; }
+main > header { padding-left: 11px; }
+.identity { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; font-size: 12px; color: #8290a1; white-space: nowrap; }
 .identity strong { color: #e4ebf3; font-size: 13px; letter-spacing: .04em; }
+.identity-separator { height: 14px; border-left: 1px solid #455262; }
+.bitcoin-quote { display: inline-flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; }
+.bitcoin-change.up { color: #40d693; }
+.bitcoin-change.down { color: #ff6b6b; }
+.bitcoin-price { color: #e4ebf3; }
 .separator { color: #455262; }
 .periods { display: flex; gap: 4px; }
 button { color: #96a3b2; background: transparent; border: 0; border-radius: 4px; cursor: pointer; font: inherit; }
@@ -69,6 +78,8 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .chart { position: absolute; isolation: isolate; inset: 0 0 0 32px; overflow: clip; }
 .chart-inner { width: 100%; height: 100%; }
 .chart-inner.drawing-active, .chart-inner.drawing-active canvas { cursor: crosshair !important; }
+.pan-layer { position: absolute; z-index: 10; inset: 0 auto auto 0; cursor: grab; touch-action: none; }
+.pan-layer.dragging { cursor: grabbing; }
 .drawing-layer { position: absolute; z-index: 3; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
 .drawing-layer text { fill: #a9cfff; font: 12px sans-serif; }
 .overlay { position: absolute; inset: 0 0 0 32px; display: flex; justify-content: center; align-items: center; gap: 12px; background: #0c1016e8; color: #aebac9; font-size: 13px; }
@@ -88,7 +99,7 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .layout-status { color: #e0b45c; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .layout-loading { margin: auto; display: flex; gap: 12px; align-items: center; color: #aebac9; font-size: 13px; }
 .layout-loading button { padding: 8px 12px; border: 1px solid #36475a; }
-@media (max-width: 620px) { header { padding: 0 12px; gap: 10px; } .identity { gap: 6px; } }
+@media (max-width: 620px) { header { padding: 0 12px; gap: 10px; } main > header { padding-left: 6px; } .identity { gap: 6px; } }
 
 .drawing-input { pointer-events: all; cursor: crosshair; }
 .drawing-hit { stroke: transparent; stroke-width: 14; stroke-dasharray: none; pointer-events: stroke; cursor: move; }
@@ -133,11 +144,14 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .drawing-settings .drawing-opacity input[type="number"] { width: 32px; height: 20px; padding: 1px; color: #dbe3ed; background: #263648; border: 1px solid #526174; border-radius: 3px; font: inherit; appearance: textfield; -moz-appearance: textfield; }
 .drawing-settings .drawing-opacity input[type="number"]::-webkit-inner-spin-button, .drawing-settings .drawing-opacity input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
-.option-point { position: absolute; z-index: 4; pointer-events: none; }
+.option-point-layer { position: absolute; z-index: 4; inset: 0; pointer-events: none; }
+.option-point { position: absolute; pointer-events: none; }
 .option-point-dot { position: absolute; width: 7px; height: 7px; transform: translate(-50%, -50%); border-radius: 50%; background: #7db5ff; }
 .option-point-box { pointer-events: auto; position: absolute; width: max-content; border: 1px solid #526174; border-radius: 4px; color: #e4ebf3; background: #17212e; font-size: 12px; line-height: 1.45; white-space: nowrap; }
 .option-point-box.selected, .option-point-box:has(.option-point-content:focus-visible) { outline: 2px solid #7db5ff; outline-offset: 2px; }
 .option-point-content { max-height: 190px; overflow: auto; }
+.option-scenario-heading { display: flex; flex-direction: column; gap: 2px; padding: 5px 6px; color: #bfa5f3; font-size: 11px; }
+.option-scenario-state { max-width: 190px; white-space: normal; font-size: 10px; color: #9da9ba; }
 .option-point-close { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 17px; height: 17px; padding: 0; border: 1px solid #8290a1; border-radius: 50%; color: #e4ebf3; background: #17212e; font-size: 14px; line-height: 1; }
 .option-point-box table { border-collapse: collapse; }
 .option-point-box td { padding: 4px 8px; text-align: center; border-right: 1px solid #36475a; border-bottom: 1px solid #36475a; }
@@ -145,4 +159,3 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .option-point-box tr:last-child td { border-bottom: 0; }
 .option-high { color: #40d693; }
 .option-low { color: #ef5350; }
-.option-point:has(> .option-point-box.selected) { z-index: 5; }

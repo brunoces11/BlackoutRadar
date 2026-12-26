@@ -1,4 +1,4 @@
-"""Precificação teórica de PUT inversa BTC e payoff no vencimento.
+"""Precificação teórica de opções inversas BTC e payoff de PUT no vencimento.
 
 Convenções Deribit: https://support.deribit.com/hc/en-us/articles/31424939096093-Inverse-Options
 O forward determina o desconto implícito: exp(-r*T) = índice/forward.
@@ -123,6 +123,27 @@ def payoff_put_vencimento(*, strike_usd, preco_liquidacao_usd):
     btc = usd / liquidacao
     if not math.isfinite(btc):
         raise ValueError("resultado fora do intervalo numérico suportado")
+    return ValorPut(usd=usd, btc=btc)
+
+
+def preco_call_inversa(*, indice_usd, forward_usd, strike_usd, iv_decimal,
+                        instante, vencimento):
+    """Black inverso por contrato de 1 BTC, com a mesma convenção da PUT.
+
+    A simetria C(q) = q P(1/q) reaproveita a avaliação estável das caudas
+    e do limite de IV zero, sem subtrair uma PUT grande de seu intrínseco.
+    ValorPut é mantido como contêiner por compatibilidade com o motor atual.
+    """
+    indice = _positivo(indice_usd, 'indice_usd')
+    forward = _positivo(forward_usd, 'forward_usd')
+    strike = _positivo(strike_usd, 'strike_usd')
+    simetrica = preco_put_inversa(
+        indice_usd=indice, forward_usd=strike, strike_usd=forward,
+        iv_decimal=iv_decimal, instante=instante, vencimento=vencimento)
+    btc = (strike / forward) * simetrica.btc
+    usd = btc * indice
+    if not math.isfinite(btc) or not math.isfinite(usd):
+        raise ValueError('resultado fora do intervalo numérico suportado')
     return ValorPut(usd=usd, btc=btc)
 
 

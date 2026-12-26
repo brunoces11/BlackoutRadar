@@ -1,6 +1,11 @@
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
+import { validateProjectionResult, type ProjectionResult } from './optionPoints';
 
 export type Resolution = '15M' | '30M' | '1H' | '2H' | '4H' | '8H' | '12H' | '1D' | '1W';
+const resolutionSeconds: Record<Resolution, number> = { '15M': 900, '30M': 1800, '1H': 3600, '2H': 7200, '4H': 14400, '8H': 28800, '12H': 43200, '1D': 86400, '1W': 604800 };
+export function optionCandleEnd(start: number, resolution: string): number | null {
+  return Object.prototype.hasOwnProperty.call(resolutionSeconds, resolution) && Number.isFinite(start) ? start + resolutionSeconds[resolution as Resolution] : null;
+}
 export type TimeZone = 'UTC' | 'America/Sao_Paulo';
 export type DrawingTool = 'trend' | 'horizontal' | 'rectangle' | 'fibonacci';
 export type Drawing = { id: string; tool: DrawingTool; first: { time: number; price: number }; second: { time: number; price: number }; color: string; opacity: number; line_width: number; line_style: 'solid' | 'dashed' | 'dotted' | 'long-dashed' };
@@ -8,6 +13,16 @@ export type Layout = { schema_version: 1 | 2; id: 'default'; revision: number; r
 export type OptionInstrument = { instrument_name: string; expiration_timestamp: number; strike: number; option_type: 'call' | 'put'; settlement_currency: 'BTC' | 'USDC'; quote_currency: string };
 export type OptionSummary = { instrument_name: string; bid_price: number | null; ask_price: number | null; creation_timestamp: number };
 export type OptionCandle = { instrument_name: string; start: number; end: number; status: 'ok' | 'no_data'; high: number | null; low: number | null };
+
+export async function optionProjection(instruments: string[], time: number, price: number, signal: AbortSignal): Promise<ProjectionResult> {
+  const response = await fetch('/api/opcoes/projecao', { method: 'POST', signal,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instrumentos: instruments, instante: time, preco_btc: price }) });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(typeof body?.detail === 'string' ? body.detail : 'Não foi possível obter a projeção; verifique a data e a conexão.');
+  }
+  return validateProjectionResult(await response.json(), time, price, instruments);
+}
 
 export async function optionCatalog(signal: AbortSignal): Promise<OptionInstrument[]> {
   const response = await fetch('/api/opcoes/catalogo', { signal });
@@ -34,20 +49,23 @@ function pumpOptionCandleQueue() {
     void task().finally(() => { activeOptionCandleRequests -= 1; pumpOptionCandleQueue(); });
   }
 }
-export function optionCandle(instrument: string, instant: number, timeZone: TimeZone): Promise<OptionCandle> {
-  const day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(instant * 1000));
-  const key = `${instrument}|${timeZone}|${day}`;
+export function optionCandle(instrument: string, instant: number, resolution: string): Promise<OptionCandle> {
+  const end = optionCandleEnd(instant, resolution);
+  if (end === null) return Promise.reject(new Error('Período do candle inválido'));
+  const key = `${instrument}|${instant}|${resolution}`;
   const old = optionCandleCache.get(key);
   if (old) return old;
   const pending = optionCandleRequests.get(key);
   if (pending) return pending;
-  const params = new URLSearchParams({ instrumento: instrument, instante: String(instant), fuso: timeZone });
+  const params = new URLSearchParams({ instrumento: instrument, inicio: String(instant), resolucao: resolution });
   const request = new Promise<OptionCandle>((resolve, reject) => {
     optionCandleQueue.push(async () => {
       try {
-        const response = await fetch(`/api/opcoes/diario?${params}`);
+        const response = await fetch(`/api/opcoes/candle?${params}`);
         if (!response.ok) throw new Error('Máxima/mínima indisponível');
-        resolve(await response.json() as OptionCandle);
+        const result = await response.json() as OptionCandle;
+        if (result.instrument_name !== instrument || result.start !== instant || result.end !== end || !['ok', 'no_data'].includes(result.status)) throw new Error('Intervalo da opção incompatível');
+        resolve(result);
       } catch (error) { reject(error); }
     });
     pumpOptionCandleQueue();

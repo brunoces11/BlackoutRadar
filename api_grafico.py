@@ -1,14 +1,31 @@
 """API local de leitura para a interface gráfica."""
-from typing import Literal
+from typing import Annotated, Literal
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from dados_grafico import CandleStore, DadosAlterados
 from layouts_grafico import Layout, LayoutConflict, load_layout, save_layout
 from tempo_real import pagina_atual
-from opcoes_sob_demanda import catalogo, resumos, negocios, candle_opcao, candle_diario_opcao, transmitir, transmitir_cadeia
+from opcoes_sob_demanda import catalogo, resumos, negocios, candle_opcao, candle_diario_opcao, transmitir, transmitir_cadeia, projetar_opcoes
 
 app = FastAPI(title='BTC Graph')
 store = CandleStore()
+
+
+class PedidoProjecao(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True, allow_inf_nan=False)
+    instrumentos: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=100)
+    instante: float = Field(gt=0, le=253402300799)
+    preco_btc: float = Field(gt=0)
+
+
+@app.post('/api/opcoes/projecao')
+def projecao_opcoes(pedido: PedidoProjecao):
+    try:
+        return projetar_opcoes(pedido.instrumentos, pedido.instante, pedido.preco_btc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @app.get('/api/layout')

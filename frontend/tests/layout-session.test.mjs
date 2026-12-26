@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import process from 'node:process';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
@@ -31,7 +32,7 @@ test('recupera layout pendente após recarregar e preserva conflitos', async () 
   let state;
   function Harness() { state = compiled.exports.useLayout(); return null; }
   const mount = async () => {
-    const root = createRoot(document.getElementById('root'));
+    const root = createRoot(dom.window.document.getElementById('root'));
     await act(async () => { root.render(React.createElement(React.StrictMode, null, React.createElement(Harness))); });
     return root;
   };
@@ -52,7 +53,7 @@ test('recupera layout pendente após recarregar e preserva conflitos', async () 
   await act(async () => root.unmount());
   const inFlight = { ...server, resolution: '8H' };
   const latest = { ...inFlight, resolution: '2H' };
-  window.sessionStorage.setItem('btc-graph:layout-draft-v1', JSON.stringify({ layout: latest, inFlight }));
+  dom.window.sessionStorage.setItem('btc-graph:layout-draft-v1', JSON.stringify({ layout: latest, inFlight }));
   server = { ...inFlight, revision: inFlight.revision + 1 };
   root = await mount();
   assert.equal(state.layout.resolution, '2H');

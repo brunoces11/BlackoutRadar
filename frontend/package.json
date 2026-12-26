@@ -4,13 +4,17 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "postinstall": "node scripts/patch-chart-navigation.mjs",
+    "predev": "node scripts/patch-chart-navigation.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/patch-chart-navigation.mjs",
     "build": "tsc --noEmit && vite build",
     "lint": "eslint .",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node scripts/patch-chart-navigation.mjs && node tests/future-navigation.browser.mjs && node tests/future-navigation.browser.mjs production"
   },
   "dependencies": {
-    "lightweight-charts": "^5.1.0",
+    "lightweight-charts": "5.4.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
