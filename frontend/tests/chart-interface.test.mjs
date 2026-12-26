@@ -186,6 +186,10 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(window.document.querySelectorAll('.option-point-close').length, 0);
   await act(async () => cards[0].dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
   assert.equal(cards[0].querySelector('.option-point-content').getAttribute('aria-pressed'), 'true');
+  assert.ok(Number(window.getComputedStyle(cards[0].parentElement).zIndex) > Number(window.getComputedStyle(cards[1].parentElement).zIndex));
+  await act(async () => cards[1].dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
+  assert.ok(Number(window.getComputedStyle(cards[1].parentElement).zIndex) > Number(window.getComputedStyle(cards[0].parentElement).zIndex));
+  await act(async () => cards[0].dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
   assert.equal(window.document.querySelectorAll('.option-point-close').length, 1);
   assert.equal(window.document.querySelector('[aria-label="Configurações do card"]'), null);
   await act(async () => cards[0].querySelector('[aria-label="Excluir card"]').click());
@@ -254,10 +258,6 @@ test('interface carrega candles, troca período e solicita histórico anterior',
     });
     if (index !== 1) {
       assert.ok(window.document.querySelector('.drawing-preview'));
-  assert.ok(Number(window.getComputedStyle(cards[0].parentElement).zIndex) > Number(window.getComputedStyle(cards[1].parentElement).zIndex));
-  await act(async () => cards[1].dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
-  assert.ok(Number(window.getComputedStyle(cards[1].parentElement).zIndex) > Number(window.getComputedStyle(cards[0].parentElement).zIndex));
-  await act(async () => cards[0].dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
       assert.ok(persisted.drawings.every(item => item.id !== 'preview'));
       await act(async () => pointer(window.document.querySelector('.drawing-input'), 'pointerdown', 20, 20));
     }
