@@ -151,7 +151,6 @@ button:focus-visible, .periods select:focus-visible, .connection:focus-visible {
 .option-point-box.projection { border: 2px solid #bfa5f3; }
 .option-point-box.selected, .option-point-box:has(.option-point-content:focus-visible) { outline: 2px solid #7db5ff; outline-offset: 2px; }
 .option-point-content { max-height: 190px; overflow: auto; }
-.option-scenario-state { max-width: 190px; white-space: normal; font-size: 10px; color: #9da9ba; }
 .option-point-close { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 17px; height: 17px; padding: 0; border: 1px solid #8290a1; border-radius: 50%; color: #e4ebf3; background: #17212e; font-size: 14px; line-height: 1; }
 .option-point-box table { border-collapse: collapse; }
 .option-point-box td { padding: 4px 8px; text-align: center; border-right: 1px solid #36475a; border-bottom: 1px solid #36475a; }
