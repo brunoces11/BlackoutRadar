@@ -26,12 +26,13 @@ const readPreview = (): Layout | null => {
 const writePreview = (layout: Layout) => {
   try { window.sessionStorage.setItem(PREVIEW_KEY, JSON.stringify(layout)); } catch { /* Storage may be unavailable. */ }
 };
-const sameContents = (a: Layout, b: Layout) => a.resolution === b.resolution && a.time_zone === b.time_zone && JSON.stringify(a.drawings) === JSON.stringify(b.drawings);
+const sameContents = (a: Layout, b: Layout) => a.resolution === b.resolution && a.time_zone === b.time_zone && JSON.stringify(a.drawings) === JSON.stringify(b.drawings) && JSON.stringify(a.options ?? null) === JSON.stringify(b.options ?? null);
 
 export function useLayout() {
   const [layout, setLayout] = useState<Layout | null>(() => readDraft()?.layout ?? readPreview());
   const [message, setMessage] = useState('Carregando layout…');
   const [attempt, setAttempt] = useState(0);
+  const [ready, setReady] = useState(false);
   const current = useRef<Layout | null>(null);
   const changed = useRef(0);
   const saved = useRef(0);
@@ -39,7 +40,6 @@ export function useLayout() {
   const inFlight = useRef<Layout | undefined>(undefined);
   const mounted = useRef(true);
   const conflict = useRef(false);
-  const drawingVersion = useRef(0);
   const flushRef = useRef<(() => Promise<void>) | null>(null);
   const drawingTimer = useRef<number | undefined>(undefined);
   const history = useRef<{ undo: Drawing[][]; redo: Drawing[][]; group: string | null }>({ undo: [], redo: [], group: null });
@@ -69,13 +69,14 @@ export function useLayout() {
       writePreview(restored);
       history.current = { undo: [], redo: [], group: null };
       setLayout(restored);
+      setReady(true);
       setMessage(status);
       if (draft && !conflict.current && changed.current !== saved.current) void flushRef.current?.();
     }).catch(() => { if (!controller.signal.aborted) setMessage('Não foi possível carregar o layout.'); });
     return () => controller.abort();
   }, [attempt]);
 
-  const update = useCallback((input: Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings'>> | ((layout: Layout) => Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings'>>)) => {
+  const update = useCallback((input: Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings' | 'options'>> | ((layout: Layout) => Partial<Pick<Layout, 'resolution' | 'time_zone' | 'drawings' | 'options'>>)) => {
     if (!current.current) return;
     const changes = typeof input === 'function' ? input(current.current) : input;
     if (!Object.keys(changes).length) return;
@@ -83,11 +84,8 @@ export function useLayout() {
     writePreview(current.current);
     changed.current += 1;
     writeDraft({ layout: current.current, inFlight: inFlight.current });
-    if (changes.drawings) {
-      drawingVersion.current = changed.current;
-      window.clearTimeout(drawingTimer.current);
-      drawingTimer.current = window.setTimeout(() => { void flushRef.current?.(); }, 250);
-    }
+    window.clearTimeout(drawingTimer.current);
+    drawingTimer.current = window.setTimeout(() => { void flushRef.current?.(); }, changes.drawings ? 250 : 1000);
     setLayout(current.current);
     if (!conflict.current) setMessage('Alterações pendentes');
   }, []);
@@ -150,7 +148,7 @@ export function useLayout() {
       } finally {
         saving.current = false;
         inFlight.current = undefined;
-        if (succeeded && drawingVersion.current > version) void flush();
+        if (succeeded && changed.current > version) void flush();
       }
     };
     flushRef.current = flush;
@@ -162,5 +160,5 @@ export function useLayout() {
     return () => { mounted.current = false; flushRef.current = null; window.clearTimeout(drawingTimer.current); window.clearInterval(timer); window.removeEventListener('beforeunload', warn); };
   }, []);
 
-  return { layout, update, updateDrawings, navigateDrawings, message, retryLoad: () => { setMessage('Carregando layout…'); setAttempt(value => value + 1); } };
+  return { layout, ready, update, updateDrawings, navigateDrawings, message, retryLoad: () => { setMessage('Carregando layout…'); setAttempt(value => value + 1); } };
 }

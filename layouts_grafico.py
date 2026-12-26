@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 LAYOUT_DIR = Path(__file__).resolve().parent / 'dados_layouts'
 _lock = Lock()
@@ -31,6 +31,15 @@ class Drawing(BaseModel):
     line_style: Literal['solid', 'dashed', 'dotted', 'long-dashed'] = 'solid'
 
 
+class OptionState(BaseModel):
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
+    selectedStrikes: dict[str, list[str]] = Field(default_factory=dict)
+    compactDates: list[str] = Field(default_factory=list)
+    markingOptions: bool = False
+    optionPoints: list[dict[str, JsonValue]] = Field(default_factory=list, max_length=10000)
+    openExpiry: str | None = None
+
+
 class Layout(BaseModel):
     model_config = ConfigDict(extra='forbid')
     schema_version: Literal[1, 2] = 2
@@ -39,6 +48,7 @@ class Layout(BaseModel):
     resolution: Literal['15M', '30M', '1H', '2H', '4H', '8H', '12H', '1D', '1W'] = '1D'
     time_zone: Literal['UTC', 'America/Sao_Paulo'] = 'UTC'
     drawings: list[Drawing] = Field(default_factory=list, max_length=10000)
+    options: OptionState | None = None
 
     @model_validator(mode='before')
     @classmethod
@@ -100,6 +110,7 @@ def save_layout(layout: Layout) -> Layout:
         current = _read(path)
         if current.revision != layout.revision:
             raise LayoutConflict('O layout foi alterado em outra sessão.')
-        updated = layout.model_copy(update={'revision': current.revision + 1, 'schema_version': 2})
+        options = layout.options if 'options' in layout.model_fields_set else current.options
+        updated = layout.model_copy(update={'revision': current.revision + 1, 'schema_version': 2, 'options': options})
         _write(path, updated)
         return updated

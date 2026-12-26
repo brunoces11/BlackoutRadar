@@ -1,5 +1,5 @@
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
-import { validateProjectionResult, type ProjectionResult } from './optionPoints';
+import { validateProjectionResult, type OptionPoint, type ProjectionResult } from './optionPoints';
 
 export type Resolution = '15M' | '30M' | '1H' | '2H' | '4H' | '8H' | '12H' | '1D' | '1W';
 const resolutionSeconds: Record<Resolution, number> = { '15M': 900, '30M': 1800, '1H': 3600, '2H': 7200, '4H': 14400, '8H': 28800, '12H': 43200, '1D': 86400, '1W': 604800 };
@@ -9,7 +9,8 @@ export function optionCandleEnd(start: number, resolution: string): number | nul
 export type TimeZone = 'UTC' | 'America/Sao_Paulo';
 export type DrawingTool = 'trend' | 'horizontal' | 'rectangle' | 'fibonacci';
 export type Drawing = { id: string; tool: DrawingTool; first: { time: number; price: number }; second: { time: number; price: number }; color: string; opacity: number; line_width: number; line_style: 'solid' | 'dashed' | 'dotted' | 'long-dashed' };
-export type Layout = { schema_version: 1 | 2; id: 'default'; revision: number; resolution: Resolution; time_zone: TimeZone; drawings: Drawing[] };
+export type OptionSession = { selectedStrikes: Record<string, string[]>; compactDates: string[]; markingOptions: boolean; optionPoints: OptionPoint[]; openExpiry: string | null };
+export type Layout = { schema_version: 1 | 2; id: 'default'; revision: number; resolution: Resolution; time_zone: TimeZone; drawings: Drawing[]; options?: OptionSession | null };
 export type OptionInstrument = { instrument_name: string; expiration_timestamp: number; strike: number; option_type: 'call' | 'put'; settlement_currency: 'BTC' | 'USDC'; quote_currency: string };
 export type OptionSummary = { instrument_name: string; bid_price: number | null; ask_price: number | null; creation_timestamp: number };
 export type OptionCandle = { instrument_name: string; start: number; end: number; status: 'ok' | 'no_data'; high: number | null; low: number | null };

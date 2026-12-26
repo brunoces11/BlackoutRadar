@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { CandlestickData, UTCTimestamp } from 'lightweight-charts';
 import BtcChart from './BtcChart';
 import OptionsPanel from './OptionsPanel';
-import { candles, localCandles, DataChanged, optionCatalog, optionCandle, optionCandleEnd, optionProjection, type OptionInstrument, type OptionSummary, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
+import { candles, localCandles, DataChanged, optionCatalog, optionCandle, optionCandleEnd, optionProjection, type OptionInstrument, type OptionSummary, type OptionSession, type Page, type Resolution, type DrawingTool, type Drawing } from './api';
 import { restoreOptionPoints, type OptionPoint, type OptionPointDraft } from './optionPoints';
 import { mergeMinute, subscribeCandles } from './live';
 import { useLayout } from './useLayout';
@@ -27,7 +27,6 @@ const formatOptionValue = (value: number | null | undefined, settlement: OptionI
   if (settlement === 'USDC') return btcUsd ? formatBtc(value, btcUsd) : '—';
   return formatBtc(value);
 };
-type OptionSession = { selectedStrikes: Record<string, string[]>; compactDates: string[]; markingOptions: boolean; optionPoints: OptionPoint[]; openExpiry: string | null };
 type OptionSnapshot = { instruments: OptionInstrument[]; summaries: Record<string, OptionSummary>; btcUsdIndex: number | null };
 const optionSessionKey = 'btc-graph:options-session-v1';
 const optionSnapshotKey = 'btc-graph:option-quotes-v1';
@@ -119,9 +118,27 @@ export default function App() {
   const [optionSummaryError, setOptionSummaryError] = useState('');
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [openExpiry, setOpenExpiry] = useState<string | null>(initialOptions?.openExpiry ?? null);
-  const { layout, update: updateLayout, updateDrawings, navigateDrawings, message: layoutMessage, retryLoad } = useLayout();
+  const { layout, ready: layoutLoaded, update: updateLayout, updateDrawings, navigateDrawings, message: layoutMessage, retryLoad } = useLayout();
   const layoutReady = Boolean(layout);
   const timeZone = layout?.time_zone ?? 'UTC';
+  const [optionsHydrated, setOptionsHydrated] = useState(false);
+  useEffect(() => {
+    if (!layoutLoaded || !layout || optionsHydrated) return;
+    const saved = layout.options ?? initialOptions;
+    if (saved) {
+      setSelectedStrikes(saved.selectedStrikes);
+      setCompactDates(saved.compactDates);
+      setMarkingOptions(saved.markingOptions);
+      setOptionPoints(restoreOptionPoints(saved.optionPoints));
+      setOpenExpiry(saved.openExpiry);
+    }
+    setOptionsHydrated(true);
+  }, [layoutLoaded, layout, optionsHydrated, initialOptions]);
+  useEffect(() => {
+    if (!optionsHydrated) return;
+    const options = { selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry };
+    updateLayout(current => JSON.stringify(current.options ?? null) === JSON.stringify(options) ? {} : { options });
+  }, [optionsHydrated, selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry, updateLayout]);
   useLayoutEffect(() => {
     try { window.sessionStorage.setItem(optionSessionKey, JSON.stringify({ selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry })); } catch { /* Storage may be unavailable. */ }
   }, [selectedStrikes, compactDates, markingOptions, optionPoints, openExpiry]);

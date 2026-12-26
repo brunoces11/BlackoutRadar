@@ -243,7 +243,11 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => window.document.querySelectorAll('.option-point-box')[2].dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, button: 0 })));
   await act(async () => window.document.querySelector('[aria-label="Excluir card"]').click());
   assert.equal(window.document.querySelectorAll('.option-point-box').length, 2);
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 1200)); });
+  assert.equal(persisted.options.optionPoints.length, 2);
+  assert.equal(persisted.options.selectedStrikes[String(expiry)].length, 2);
   await act(async () => root.unmount());
+  window.sessionStorage.clear();
   root = createRoot(window.document.getElementById('root'));
   await act(async () => { root.render(React.createElement(appModule.exports.default)); await new Promise(resolve => window.setTimeout(resolve, 80)); });
   await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 80)); });
@@ -403,7 +407,8 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   assert.equal(persisted.drawings[0].line_width, 0.5);
   assert.equal(persisted.drawings[0].color, '#ff0000');
   assert.equal(persisted.drawings[0].opacity, 45);
-  assert.equal(persisted.revision, 4);
+  assert.ok(persisted.revision >= 4);
+  const revisionBeforePeriodChange = persisted.revision;
   await act(async () => pointer(window.document.querySelector('.chart-inner'), 'pointerdown', 100, 100));
   assert.equal(window.document.querySelector('.drawing-settings'), null);
   await act(async () => buttons[0].click());
@@ -440,7 +445,7 @@ test('interface carrega candles, troca período e solicita histórico anterior',
   await act(async () => { flushLayout(); await new Promise(resolve => window.setTimeout(resolve, 0)); });
   assert.equal(persisted.resolution, '1H');
   assert.equal(persisted.drawings.length, 4);
-  assert.equal(persisted.revision, 5);
+  assert.ok(persisted.revision > revisionBeforePeriodChange);
   assert.equal(batches.at(-1).at(-1).time, hourly);
   range = { from: 10, to: 50 };
   await act(async () => listener());

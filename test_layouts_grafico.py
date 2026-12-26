@@ -27,6 +27,18 @@ class LayoutTests(unittest.TestCase):
             layouts.save_layout(original)
         self.assertEqual(layouts.load_layout(), saved)
 
+    def test_option_state_survives_reload_and_revision_conflict(self):
+        original = layouts.load_layout()
+        options = layouts.OptionState(selectedStrikes={'123': ['BTC-26DEC26-20000-C']}, compactDates=['123'], markingOptions=True,
+                                      optionPoints=[{'id': 'point', 'kind': 'projection', 'contracts': [{'state': 'ok', 'estimate_btc': 0.1234}]}], openExpiry='123')
+        saved = layouts.save_layout(original.model_copy(update={'options': options}))
+        self.assertEqual(layouts.load_layout().options, options)
+        with self.assertRaises(layouts.LayoutConflict):
+            layouts.save_layout(original)
+        self.assertEqual(layouts.load_layout(), saved)
+        legacy = layouts.Layout.model_validate(saved.model_dump(exclude={'options'}))
+        self.assertEqual(layouts.save_layout(legacy).options, options)
+
     def test_legacy_drawings_get_stable_ids_without_rewriting(self):
         path = self.path / 'default.json'
         drawing = {'tool': 'trend', 'first': {'time': 1, 'price': 10}, 'second': {'time': 2, 'price': 20}}
