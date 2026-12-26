@@ -20,7 +20,7 @@ class ProjectionTests(unittest.TestCase):
                                  settlement_currency='BTC', quote_currency='BTC', contract_size=1,
                                  expiration_timestamp=MS + 30 * 86400000)
                             for name, side in zip(NAMES, ('call', 'put'))]
-        self.summaries = [dict(instrument_name=name, mark_iv=60, underlying_price=51000,
+        self.summaries = [dict(instrument_name=name, mark_iv=60, mark_price=0.005, underlying_price=51000,
                                underlying_index='BTC-1FEB30', creation_timestamp=MS) for name in NAMES]
         self.ticker = dict(instrument_name='BTC-PERPETUAL', index_price=50000,
                            last_price=50500, timestamp=MS)
@@ -41,6 +41,7 @@ class ProjectionTests(unittest.TestCase):
         for row in result['contracts']:
             self.assertEqual(row['state'], 'ok')
             ref = row['reference']
+            self.assertEqual(ref['current_mark_btc'], 0.005)
             self.assertEqual(ref['iv_decimal'], 0.6)
             self.assertAlmostEqual(ref['scenario_index'], 55000 * 50000 / 50500)
             self.assertAlmostEqual(ref['basis'], math.log(51000 / 50000) / (30 / 365))
@@ -50,6 +51,12 @@ class ProjectionTests(unittest.TestCase):
                           iv_decimal=0.6, instante=NOW + timedelta(days=2), vencimento=NOW + timedelta(days=30))
             self.assertEqual(row['estimate_btc'], expected.btc)
         self.assertEqual(result, self.project())
+
+    def test_mark_price_ausente_nao_invalida_projecao(self):
+        self.summaries[0].pop('mark_price')
+        row = self.project()['contracts'][0]
+        self.assertEqual(row['state'], 'ok')
+        self.assertIsNone(row['reference']['current_mark_btc'])
 
     def test_erros_por_contrato_e_vencimento_estritamente_anterior(self):
         self.instruments[1]['expiration_timestamp'] = MS + 86400000

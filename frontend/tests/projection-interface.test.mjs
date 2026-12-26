@@ -33,6 +33,7 @@ test('clique futuro projeta os contratos, cancela exclusões e restaura resultad
         resolve({ ok: true, json: async () => ({ time: body.instante, price: body.preco_btc, model_version: 1,
           contracts: instruments.map((item, i) => ({ ...item, quote_currency: 'BTC', state: 'ok', estimate_btc: i ? 0.0123456 : 0.0045678, reason: null,
             reference: { time: base, index: 50000, perpetual: 50500, forward: 51000, iv_decimal: 0.6, basis: 0.01,
+              current_mark_btc: i ? 0.01 : 0.006,
               scenario_index: 54000, scenario_forward: 54100, summary_timestamp: base * 1000, ticker_timestamp: base * 1000, contract_size: 1 } })) }) });
       } }));
     }
@@ -83,7 +84,9 @@ test('clique futuro projeta os contratos, cancela exclusões e restaura resultad
   assert.ok(projectionCards.every(card => !card.textContent.includes('IV')));
   assert.ok(projectionCards.every(card => [...card.querySelectorAll('tr')].every(row => !row.title.includes('IV'))));
   assert.ok(projectionCards.every(card => [...card.querySelectorAll('tr')].every(row => row.cells.length === 3)));
-  assert.deepEqual([...window.document.querySelectorAll('[aria-label="Valor estimado em BTC"]')].map(cell => cell.textContent), ['0,0045', '0,0123']);
+  const values = [...window.document.querySelectorAll('[aria-label="Valor estimado em BTC"]')];
+  assert.deepEqual(values.map(cell => cell.textContent), ['▼ 0,0045', '▲ 0,0123']);
+  assert.deepEqual(values.map(cell => cell.className), ['option-projection-down', 'option-projection-up']);
   const firstSaved = JSON.parse(window.sessionStorage.getItem('btc-graph:options-session-v1')).optionPoints[0];
   await act(async () => { click(40); await wait(); });
   assert.equal(pending.length, 2);
@@ -102,5 +105,5 @@ test('clique futuro projeta os contratos, cancela exclusões e restaura resultad
   assert.equal(pending.length, 2);
   assert.equal(historicalRequests, 0);
   assert.deepEqual(JSON.parse(window.sessionStorage.getItem('btc-graph:options-session-v1')).optionPoints[0], firstSaved);
-  assert.deepEqual([...window.document.querySelectorAll('[aria-label="Valor estimado em BTC"]')].map(cell => cell.textContent), ['0,0045', '0,0123']);
+  assert.deepEqual([...window.document.querySelectorAll('[aria-label="Valor estimado em BTC"]')].map(cell => cell.textContent), ['▼ 0,0045', '▲ 0,0123']);
 });

@@ -233,6 +233,9 @@ def projetar_opcoes(instrumentos, instante, preco_btc):
                 'scenario_index': indice_cenario, 'scenario_forward': cenario.forward_cenario_usd,
                 'summary_timestamp': resumo_ms, 'ticker_timestamp': ticker_ms,
                 'underlying_index': resumo.get('underlying_index'), 'contract_size': tamanho,
+                'current_mark_btc': resumo.get('mark_price') if isinstance(resumo.get('mark_price'), (int, float))
+                    and not isinstance(resumo.get('mark_price'), bool) and math.isfinite(resumo['mark_price'])
+                    and resumo['mark_price'] >= 0 else None,
             })
         except (ValueError, OverflowError, OSError) as exc:
             linha['reason'] = str(exc)

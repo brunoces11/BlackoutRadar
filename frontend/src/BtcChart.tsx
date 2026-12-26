@@ -385,7 +385,11 @@ export default function BtcChart({ onDeleteOptionPoint, markingOptions, optionPo
             {point.kind === 'projection' ? <>
               <table aria-label="Estimativas dos contratos em BTC"><tbody>{point.contracts.map(contract => {
                 const title = contract.reference ? `${contract.instrument_name} · referência ${new Intl.DateTimeFormat('pt-BR', { timeZone, dateStyle: 'short', timeStyle: 'medium' }).format(new Date(contract.reference.time * 1000))} · base forward/índice constante` : contract.reason ?? 'Calculando com referências da Deribit';
-                return <tr key={contract.instrument_name} title={title}><td>{contract.option_type === 'put' ? 'P' : 'C'}</td><td>{priceFormatter.format(contract.strike)}</td><td aria-label="Valor estimado em BTC">{contract.state === 'ok' && contract.estimate_btc !== null ? formatBtc(contract.estimate_btc) : contract.state === 'loading' ? '…' : '—'}</td></tr>;
+                const mark = contract.reference?.current_mark_btc;
+                const trend = contract.state === 'ok' && contract.estimate_btc !== null && mark != null
+                  ? contract.estimate_btc > mark ? 'up' : contract.estimate_btc < mark ? 'down' : 'flat'
+                  : 'unknown';
+                return <tr key={contract.instrument_name} title={title}><td>{contract.option_type === 'put' ? 'P' : 'C'}</td><td>{priceFormatter.format(contract.strike)}</td><td className={trend === 'up' ? 'option-projection-up' : trend === 'down' ? 'option-projection-down' : undefined} aria-label="Valor estimado em BTC">{trend === 'up' && <span aria-hidden="true">▲ </span>}{trend === 'down' && <span aria-hidden="true">▼ </span>}{contract.state === 'ok' && contract.estimate_btc !== null ? formatBtc(contract.estimate_btc) : contract.state === 'loading' ? '…' : '—'}</td></tr>;
               })}</tbody></table>
             </> : <table aria-label="Máximas e mínimas dos contratos"><tbody>{point.contracts.map(contract => {
               const fallback = contract.state === 'no_data' ? 's/d' : contract.state === 'error' ? 'erro' : '…';

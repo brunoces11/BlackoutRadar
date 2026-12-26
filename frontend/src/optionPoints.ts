@@ -5,7 +5,7 @@ export type HistoricalContract = Contract & { state: 'loading' | 'ok' | 'no_data
 export type ScenarioReference = {
   time: number; index: number; perpetual: number; forward: number; iv_decimal: number; basis: number;
   scenario_index: number; scenario_forward: number; summary_timestamp: number; ticker_timestamp: number;
-  underlying_index?: string | null; contract_size: number;
+  underlying_index?: string | null; contract_size: number; current_mark_btc?: number | null;
 };
 export type ProjectionContract = Contract & {
   expiration_timestamp?: number; state: 'loading' | 'ok' | 'unavailable' | 'unsupported' | 'out_of_range' | 'error';
@@ -29,7 +29,8 @@ const contractValid = (row: unknown): row is Contract & Record<string, unknown> 
   && (row.quote_currency === 'BTC' || row.quote_currency === 'USDC');
 const referenceValid = (value: unknown): value is ScenarioReference => record(value)
   && ['time', 'index', 'perpetual', 'forward', 'scenario_index', 'scenario_forward', 'summary_timestamp', 'ticker_timestamp'].every(key => positive(value[key]))
-  && nonnegative(value.iv_decimal) && value.iv_decimal <= 10 && finite(value.basis) && value.contract_size === 1;
+  && nonnegative(value.iv_decimal) && value.iv_decimal <= 10 && finite(value.basis) && value.contract_size === 1
+  && (value.current_mark_btc === undefined || value.current_mark_btc === null || nonnegative(value.current_mark_btc));
 
 export function validateProjectionResult(value: unknown, time: number, price: number, names: string[]): ProjectionResult {
   if (!record(value) || value.time !== time || value.price !== price || value.model_version !== 1 || !Array.isArray(value.contracts)
